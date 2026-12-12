@@ -1,0 +1,176 @@
+# Guide de démarrage : tester Sentinelle Radar sur son poste
+
+Ce guide permet à chaque membre du groupe de lancer l'application sur sa propre machine, sans dépendre de la machine centrale.
+Les commandes sont données pour Windows (PowerShell). Sous macOS ou Linux, elles sont identiques sauf indication contraire.
+
+---
+
+## 1. Prérequis
+
+| Outil | Pourquoi | Où le trouver |
+|---|---|---|
+| Git | Récupérer le code | https://git-scm.com |
+| Docker Desktop (recommandé) | Lancer l'application sans rien installer d'autre | https://www.docker.com/products/docker-desktop |
+| ou Python 3.11 ou plus récent | Lancer l'application sans Docker | https://www.python.org |
+| Un compte GitHub | Accès au dépôt privé : **accepter l'invitation** reçue par e-mail | https://github.com |
+| Une clé Gemini personnelle | L'IA qui choisit les colonnes et remplit le tableau | https://aistudio.google.com/apikey |
+
+Docker Desktop doit être **démarré** (icône de la baleine active) avant de lancer les commandes Docker.
+
+---
+
+## 2. Récupérer le code
+
+```powershell
+cd C:\Projets
+git clone https://github.com/soulbadini/sentinelle-radar.git
+cd sentinelle-radar
+```
+
+Toutes les commandes suivantes se lancent **depuis ce dossier** (la racine du dépôt).
+
+---
+
+## 3. Mettre sa clé Gemini
+
+1. Créer sa clé sur https://aistudio.google.com/apikey (gratuite, connexion avec un compte Google).
+2. Créer son fichier `.env` à partir du modèle, puis l'ouvrir :
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
+```
+
+3. Remplacer `colle_ta_cle_ici` par sa clé, enregistrer et fermer.
+
+> **Important :** le fichier `.env` reste sur votre poste. Ne le publiez jamais sur GitHub, ne l'envoyez pas dans le groupe et ne le montrez pas sur une capture d'écran. Chaque membre utilise **sa propre clé**.
+
+Sans clé, l'application fonctionne quand même : elle explore les sites et calcule la pertinence des pages, mais ne produit pas de tableau extrait.
+
+---
+
+## 4. Lancer l'application
+
+### Option A : avec Docker (recommandé)
+
+```powershell
+docker build -t sentinelle-radar .
+docker run --rm -it -p 127.0.0.1:8502:8502 --env-file .env --shm-size=1g -v "${PWD}\data:/app/data" sentinelle-radar
+```
+
+- La première construction prend plusieurs minutes (téléchargement du navigateur Chromium) ; les suivantes sont rapides.
+- Ouvrir ensuite **http://localhost:8502** dans le navigateur.
+- Pour arrêter : **Ctrl + C** dans la fenêtre PowerShell.
+- Les résultats sont gardés dans le dossier `data\` du dépôt.
+
+Sous macOS ou Linux, remplacer `"${PWD}\data:/app/data"` par `"$(pwd)/data:/app/data"`.
+
+### Option B : sans Docker
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python -m patchright install chromium
+streamlit run app/app.py
+```
+
+- Ouvrir ensuite **http://localhost:8501**.
+- Si PowerShell refuse d'activer l'environnement, lancer une fois :
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+- Sous macOS ou Linux, l'activation se fait avec `source .venv/bin/activate`.
+- Aux lancements suivants : seulement `.\.venv\Scripts\Activate.ps1` puis `streamlit run app/app.py`.
+
+### Option C : plateforme complète (application + HDFS + PostgreSQL + MongoDB)
+
+C'est l'installation de la machine centrale. Elle est utile surtout pour ceux qui travaillent sur le stockage (Doua) ou les tableaux de bord (Abdellah).
+
+1. Dans `.env`, remplacer les deux `changer_moi` (`PG_PASSWORD` et `MONGO_PASSWORD`) par des mots de passe de votre choix.
+2. Lancer :
+
+```powershell
+docker compose up -d --build
+docker compose ps
+```
+
+- Application : **http://localhost:8502** ; interface HDFS : **http://localhost:9870**.
+- Arrêt : `docker compose down`. **Jamais** `docker compose down -v`, qui efface toutes les données.
+- Détails et vérifications : `docs/infra.md`.
+
+---
+
+## 5. Premier essai
+
+Un essai sur un site d'entraînement, fait pour être exploré, permet de vérifier que tout fonctionne :
+
+| Champ | Valeur |
+|---|---|
+| Objectif | Comparer les prix et les notes des livres par catégorie |
+| Mots-clés | livre, prix, note, catégorie, stock |
+| URL | https://books.toscrape.com |
+
+**Résultat attendu :** un tableau avec le titre, la catégorie, le prix, la note et la disponibilité des livres, puis des graphiques.
+
+Autres essais déjà réalisés par le groupe : PC portables (https://www.ultrapc.ma) et électroménager (https://www.duga.ma).
+
+---
+
+## 6. Lancer le pipeline en ligne de commande
+
+Utile pour tester sa partie sans passer par l'interface :
+
+```powershell
+python -m radar.main --urls "https://books.toscrape.com" --objectif "Comparer les prix des livres" --mots-cles "livre,prix,note" --max-pages 10
+```
+
+Avec Docker, ajouter la commande à la fin de `docker run … sentinelle-radar`, par exemple :
+
+```powershell
+docker run --rm -it --env-file .env --shm-size=1g -v "${PWD}\data:/app/data" sentinelle-radar python -m radar.main --urls "https://books.toscrape.com" --objectif "Comparer les prix des livres" --mots-cles "livre,prix,note" --max-pages 10
+```
+
+Toutes les options : `python -m radar.main --help`.
+
+---
+
+## 7. Récupérer les dernières modifications
+
+```powershell
+git checkout main
+git pull
+docker build -t sentinelle-radar .
+```
+
+Sans Docker : `pip install -r requirements.txt` après le `git pull`, au cas où de nouvelles bibliothèques ont été ajoutées.
+
+---
+
+## 8. Problèmes fréquents
+
+| Message ou symptôme | Solution |
+|---|---|
+| `error during connect` ou `Cannot connect to the Docker daemon` | Démarrer Docker Desktop et attendre qu'il soit prêt |
+| `port is already allocated` | Une autre application utilise le port : arrêter l'ancien conteneur (`docker ps`, puis `docker stop <id>`) |
+| `Could not set lock on file … scraping.duckdb` | La base est ouverte par une autre collecte : arrêter l'application (Ctrl + C) et la relancer |
+| Aucune ligne extraite, mais des pages explorées | Vérifier la clé dans `.env` ; essayer une URL plus précise (page de catégorie ou d'article plutôt que page d'accueil) |
+| Erreur 503 ou 429 de Gemini | Modèle surchargé ou quota gratuit atteint : l'application essaie un autre modèle ; sinon attendre quelques minutes |
+| `ModuleNotFoundError: No module named 'radar'` | Lancer la commande depuis la racine du dépôt, pas depuis un sous-dossier |
+
+---
+
+## 9. Travailler sur sa partie
+
+Le tableau de répartition est dans le `README.md` (section « Arborescence et répartition »).
+
+```powershell
+git checkout main
+git pull
+git checkout -b 3-crawler-vitesse      # une branche par tâche
+# ... modifications et tests ...
+git add .
+git commit -m "Crawler : requête simple avant le navigateur"
+git push -u origin 3-crawler-vitesse
+```
+
+Puis, sur GitHub, ouvrir une **pull request** vers `main` et choisir **Souleymane** comme relecteur (Reviewers).
+Ne jamais pousser directement sur `main`, et vérifier avec `git status` que `.env` n'apparaît jamais dans les fichiers à envoyer.
