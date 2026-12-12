@@ -11,6 +11,7 @@ Responsable : Souleymane.
 | postgres | Sessions, pages explorées, tables d'indicateurs pour Superset | `localhost:5433` | variable `PG_DSN` |
 | mongo | Lignes extraites (colonnes variables), schémas de l'IA, articles | `localhost:27017` | variable `MONGO_URI`, base `MONGO_DB` |
 | radar | Application Streamlit et pipeline | http://localhost:8502 | - |
+| superset | Tableaux de bord (Apache Superset 6.1) sur les tables d'indicateurs PostgreSQL | http://localhost:8088 | - |
 
 Variables transmises au service `radar` : `HDFS_URL`, `HDFS_USER`, `HDFS_RACINE`, `PG_DSN`, `MONGO_URI`, `MONGO_DB`,
 en plus de celles du fichier `.env` (clé Gemini). Le code de stockage (Doua) lit ces variables ; aucune adresse
@@ -34,6 +35,20 @@ docker exec sentinelle-radar-namenode hdfs dfs -ls /sentinelle-radar
 docker exec sentinelle-radar-postgres psql -U sentinelle -d sentinelle_radar -c "select * from version_schema;"
 docker exec sentinelle-radar-mongo mongosh -u sentinelle -p <MONGO_PASSWORD> --authenticationDatabase admin --quiet --eval "db.getSiblingDB('sentinelle_radar').controle.find()"
 ```
+
+## Superset
+
+- Identifiants : `SUPERSET_ADMIN_USER` et `SUPERSET_ADMIN_PASSWORD` du fichier `.env`.
+- Au démarrage, la connexion **« Sentinelle Radar »** vers PostgreSQL est créée automatiquement
+  (Paramètres > Connexions à une base de données). Les tables écrites par `radar/stockage/` y apparaissent :
+  les déclarer comme jeux de données (Datasets), puis construire graphiques et tableaux de bord (Abdellah).
+- Les métadonnées de Superset (comptes, graphiques, tableaux de bord) sont dans le volume `superset_home` :
+  elles sont conservées après `docker compose down`.
+- Le mot de passe PostgreSQL (`PG_PASSWORD`) est repris dans l'adresse de connexion : éviter les caractères
+  `@ : / ? #` dedans.
+- Premier démarrage : téléchargement de l'image (plus de 1 Go) et initialisation, compter plusieurs minutes.
+  Suivre l'avancement avec `docker compose logs -f superset` jusqu'à « Superset prêt ».
+- Vérification rapide : SQL Lab > base « Sentinelle Radar » > `select * from version_schema;`
 
 ## Remarques
 
