@@ -1,0 +1,227 @@
+"""
+main.py
+=======
+Point d'entrée en ligne de commande.
+
+Pipeline :  URLs  ->  crawl furtif (scraper.py)  ->  HTML -> Markdown (extractor.py)
+            ->  pertinence BM25 / Ollama (relevance.py)  ->  DuckDB (database.py)
+            ->  graphiques + CSV (rapport.py)
+
+Exemple :
+    python -m radar.main --urls "https://site1.com,https://site2.com" \
+                   --objectif "Trouver les informations de tarification" \
+                   --mots-cles "prix,tarif,abonnement" --rapport
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import sys
+import time
+from pathlib import Path
+from typing import List
+
+from radar.config import OllamaConfig, ScraperConfig
+from radar.stockage.database import BaseDeDonnees
+from radar.ia.llm import creer_client, definir_schema, extraire_lignes
+from radar.traitement.relevance import ScoreurPertinence, verifier_ollama
+from radar.crawler.scraper import Crawler
+
+
+def etape(message: str) -> None:
+    """Ligne de progression lue par l'interface (app.py)."""
+    print(f"ETAPE|{message}", flush=True)
+
+
+def liste_csv(valeur: str) -> List[str]:
+    return [v.strip() for v in valeur.split(",") if v.strip()]
+
+
+def construire_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description="Crawler/scraper furtif + scoring de pertinence local + stockage DuckDB pour la BI.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    g = p.add_argument_group("Entrées")
+    g.add_argument("--sujet", default="", help="Sujet / nom du projet")
+    g.add_argument("--urls", help="URLs cibles séparées par des virgules")
+    g.add_argument("--fichier-urls", help="Fichier texte : une URL par ligne")
+    g.add_argument("--objectif", required=True, help="Objectif de recherche en langage naturel")
+    g.add_argument("--mots-cles", required=True, type=liste_csv, help="Mots-clés séparés par des virgules")
+
+    g = p.add_argument_group("Crawl")
+    g.add_argument("--profondeur", type=int, default=2, help="Profondeur max (0 = URLs fournies seulement)")
+    g.add_argument("--max-pages", type=int, default=25, help="Nb max de pages par site")
+    g.add_argument("--concurrence", type=int, default=2, help="Nb de sites crawlés en parallèle")
+    g.add_argument("--suivre-tous", action="store_true", help="Suivre aussi les liens non pertinents")
+    g.add_argument("--score-lien-min", type=float, default=1.0, help="Score mini d'un lien pour être suivi")
+    g.add_argument("--ignorer-robots", action="store_true", help="Ne pas respecter robots.txt (déconseillé)")
+
+    g = p.add_argument_group("Furtivité")
+    g.add_argument("--moteur", choices=["auto", "patchright", "playwright"], default="auto")
+    g.add_argument("--headful", action="store_true",
+                   help="Navigateur visible (plus difficile à détecter, conseillé pour Cloudflare/DataDome)")
+    g.add_argument("--ua-natif", action="store_true", help="Désactiver la rotation des User-Agents")
+    g.add_argument("--proxies", type=liste_csv, default=[],
+                   help="Proxies en rotation : http://user:pass@ip:port,socks5://ip:port")
+    g.add_argument("--fichier-proxies", help="Fichier texte : un proxy par ligne")
+    g.add_argument("--delai-min", type=float, default=1.5)
+    g.add_argument("--delai-max", type=float, default=4.0)
+    g.add_argument("--timeout", type=int, default=45, help="Timeout de navigation (s)")
+    g.add_argument("--sans-simulation", action="store_true", help="Désactiver souris/scroll simulés")
+    g.add_argument("--langue", choices=["fr", "en"], default="fr")
+
+    g = p.add_argument_group("Extraction en tableau par IA (générique, colonnes décidées par l'IA)")
+    g.add_argument("--ia", choices=["auto", "gemini", "ollama", "aucune"], default="auto",
+                   help="auto = Gemini si clé dans .env, sinon Ollama s'il tourne, sinon pas d'extraction")
+    g.add_argument("--max-pages-ia", type=int, default=15, help="Nb max de pages envoyées à l'IA (les + pertinentes)")
+    g.add_argument("--score-min-ia", type=float, default=5.0, help="Score de pertinence mini pour l'envoi à l'IA")
+
+    g = p.add_argument_group("Score sémantique par LLM local (optionnel)")
+    g.add_argument("--ollama-modele", help="Note aussi la pertinence avec Ollama (ex: llama3.1:8b)")
+    g.add_argument("--ollama-url", default="http://localhost:11434")
+
+    g = p.add_argument_group("Sorties")
+    g.add_argument("--db", default="data/scraping.duckdb", help="Fichier DuckDB")
+    g.add_argument("--rapport", action="store_true", help="Générer les graphiques PNG")
+    g.add_argument("--export-csv", action="store_true", help="Exporter la session en CSV")
+    g.add_argument("-v", "--verbose", action="store_true")
+    return p
+
+
+def lire_lignes(chemin: str) -> List[str]:
+    return [l.strip() for l in Path(chemin).read_text(encoding="utf-8").splitlines()
+            if l.strip() and not l.strip().startswith("#")]
+
+
+def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):      # accents corrects dans la console Windows
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+
+    args = construire_parser().parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    for bruyant in ("asyncio", "urllib3", "matplotlib", "PIL"):
+        logging.getLogger(bruyant).setLevel(logging.WARNING)
+    log = logging.getLogger("main")
+
+    urls = (liste_csv(args.urls) if args.urls else []) + (lire_lignes(args.fichier_urls) if args.fichier_urls else [])
+    if not urls:
+        log.error("Aucune URL fournie (--urls ou --fichier-urls).")
+        return 2
+    proxies = args.proxies + (lire_lignes(args.fichier_proxies) if args.fichier_proxies else [])
+
+    cfg = ScraperConfig(
+        profondeur_max=args.profondeur, max_pages_par_site=args.max_pages,
+        concurrence_sites=args.concurrence, delai_min=args.delai_min, delai_max=args.delai_max,
+        timeout_ms=args.timeout * 1000, headless=not args.headful, moteur=args.moteur,
+        rotation_user_agent=not args.ua_natif, proxies=proxies,
+        respecter_robots=not args.ignorer_robots, suivre_tous_liens=args.suivre_tous,
+        score_lien_min=args.score_lien_min, simuler_humain=not args.sans_simulation,
+        langue=args.langue,
+    )
+    ollama = OllamaConfig(actif=bool(args.ollama_modele), modele=args.ollama_modele or "", url=args.ollama_url)
+    if ollama.actif and not verifier_ollama(ollama):
+        log.warning("Ollama désactivé : le score sera calculé uniquement en local (BM25).")
+        ollama.actif = False
+
+    scoreur = ScoreurPertinence(args.objectif, args.mots_cles, langue=args.langue, ollama=ollama)
+    log.info("Objectif : %s | Termes BM25 : %s", args.objectif, sorted(set(scoreur.requete)))
+
+    debut = time.perf_counter()
+    with BaseDeDonnees(args.db) as db:
+        session_id = db.creer_session(args.objectif, args.mots_cles, urls, sujet=args.sujet)
+        print(f"SESSION_ID={session_id}", flush=True)       # lu par l'interface (app.py)
+        log.info("Session %s : %d URL(s), profondeur %d", session_id, len(urls), cfg.profondeur_max)
+
+        # 1) L'IA lit l'objectif et décide des colonnes du tableau
+        client_ia, schema = None, None
+        if args.ia != "aucune":
+            try:
+                client_ia = creer_client(args.ia)
+            except RuntimeError as exc:
+                log.warning("IA indisponible : %s", exc)
+            if client_ia:
+                etape(f"1/5 L'IA ({client_ia.nom}) définit les colonnes du tableau")
+                try:
+                    schema = definir_schema(client_ia, args.sujet, args.objectif, args.mots_cles)
+                    db.enregistrer_schema(session_id, schema, client_ia.nom)
+                    log.info("Tableau : 1 ligne = %s | colonnes : %s", schema["entite"],
+                             ", ".join(c["nom"] for c in schema["colonnes"]))
+                except Exception as exc:
+                    log.error("Définition du schéma impossible : %s", exc)
+                    client_ia = None
+            else:
+                log.warning("Aucune IA disponible : seules les pages et leurs scores seront produits.")
+
+        # 2) Crawl furtif + Markdown
+        etape("2/5 Crawl des sites")
+        pages = asyncio.run(Crawler(cfg, scoreur).executer(urls))
+        # 3) Pertinence (BM25) + stockage des pages
+        etape("3/5 Calcul de la pertinence et stockage des pages")
+        scoreur.scorer(pages)
+        db.inserer_pages(session_id, pages)
+
+        # 4) Extraction des lignes par l'IA, sur les pages les plus pertinentes
+        nb_lignes = 0
+        if client_ia and schema:
+            candidates = sorted(
+                (p for p in pages if p.contenu_markdown and not p.bloque
+                 and p.score_pertinence_objectif >= args.score_min_ia),
+                key=lambda p: p.score_pertinence_objectif, reverse=True)[: args.max_pages_ia]
+            etape(f"4/5 Extraction par l'IA sur {len(candidates)} page(s) pertinente(s)")
+            deja_vues = set()       # le même élément peut apparaître sur plusieurs pages
+            for i, p in enumerate(candidates, 1):
+                try:
+                    lignes = extraire_lignes(client_ia, schema, args.objectif, p.titre,
+                                             p.url_source, p.contenu_markdown)
+                    uniques = []
+                    for l in lignes:
+                        cle = json.dumps({k: (str(v).lower().rstrip(". …") if isinstance(v, str) else v)
+                                          for k, v in l.items()}, sort_keys=True)
+                        if cle not in deja_vues:
+                            deja_vues.add(cle)
+                            uniques.append(l)
+                    if len(uniques) < len(lignes):
+                        log.info("%d doublon(s) ignoré(s)", len(lignes) - len(uniques))
+                    lignes = uniques
+                    nb_lignes += db.inserer_lignes(session_id, p, lignes)
+                    log.info("[IA %d/%d] %d ligne(s) <- %s", i, len(candidates), len(lignes), p.url_source)
+                except Exception as exc:
+                    log.error("[IA %d/%d] échec sur %s : %s", i, len(candidates), p.url_source, exc)
+
+        etape("5/5 Terminé")
+        db.cloturer_session(session_id, len(pages))
+
+        # 5) Résumé console
+        ok = sum(1 for p in pages if not p.bloque and not p.erreur)
+        if schema:
+            print(f"\n{nb_lignes} ligne(s) extraite(s) par l'IA ({schema['entite']}) -> table donnees_extraites")
+        print("\n" + "=" * 100)
+        print(f"Session {session_id} terminée en {time.perf_counter() - debut:.0f}s : "
+              f"{len(pages)} page(s), {ok} OK, {len(pages) - ok} bloquée(s)/en erreur -> {args.db}")
+        print("=" * 100)
+        print(f"{'Score':>6}  {'Domaine':<25} {'Mots-clés':<30} Titre / URL")
+        for _id, dom, score, titre, url, mots in db.top_pages(session_id, 10):
+            print(f"{score:6.1f}  {dom[:25]:<25} {', '.join(mots or [])[:30]:<30} {(titre or '')[:50]}")
+            print(f"{'':6}  {url}")
+
+        if args.export_csv:
+            for f in db.exporter_csv(session_id):
+                print("CSV :", f)
+
+    if args.rapport:
+        from radar.ia.rapport import generer_rapport
+        for f in generer_rapport(args.db, session_id):
+            print("Graphique :", f)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

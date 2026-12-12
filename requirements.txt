@@ -1,0 +1,23 @@
+# --- Navigation furtive ---
+patchright==1.64.4          # fork de Playwright patché anti-détection (moteur par défaut)
+playwright==1.65.3          # moteur de repli
+playwright-stealth==2.0.3   # évasions JS pour le moteur de repli
+
+# --- Extraction ---
+beautifulsoup4==4.15.0
+lxml==6.2.1
+markdownify==1.2.4
+
+# --- Pertinence (100 % local) ---
+rank-bm25==0.2.2
+snowballstemmer==3.2.1
+requests==2.34.2            # robots.txt + appel optionnel à Ollama (local)
+
+# --- Interface graphique ---
+streamlit==1.68.0
+altair==6.4.0
+
+# --- Stockage & BI ---
+duckdb==2.0.1
+pandas==3.1.2
+matplotlib==3.11.2

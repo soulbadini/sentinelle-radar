@@ -1,0 +1,401 @@
+"""
+scraper.py
+==========
+Moteur de crawl furtif.
+
+* `NavigateurFurtif` : pilote Chromium via **Patchright** (fork de Playwright patché
+  contre la détection : pas de fuite `Runtime.enable`, pas de `navigator.webdriver`,
+  etc.) ou, à défaut, **Playwright + playwright-stealth**.
+  - rotation du User-Agent, du viewport et du proxy à chaque contexte ;
+  - exécution complète du JavaScript ;
+  - attente passive des challenges JS (Cloudflare "Just a moment", DataDome...) ;
+  - simulation de comportement humain (souris, scroll progressif -> lazy-loading) ;
+  - délais aléatoires entre les requêtes.
+  Aucun CAPTCHA n'est résolu : si un challenge interactif persiste, la page est
+  marquée `bloque=True` et une nouvelle tentative est faite avec une autre identité.
+
+* `Crawler` : exploration "best-first" à profondeur limitée. Les liens internes
+  sont priorisés selon leur pertinence (mots-clés / objectif), le robots.txt est
+  respecté par défaut, et un plafond de pages par site est appliqué.
+"""
+from __future__ import annotations
+
+import asyncio
+import heapq
+import itertools
+import logging
+import random
+import re
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Dict, List, Optional
+from urllib.parse import urlparse
+from urllib.robotparser import RobotFileParser
+
+import requests
+
+from radar.config import (
+    MARQUEURS_CHALLENGE_HTML,
+    MARQUEURS_CHALLENGE_TITRE,
+    VIEWPORTS,
+    PageScrapee,
+    ScraperConfig,
+)
+from radar.crawler.extractor import domaine_de, est_lien_interne, html_vers_markdown, normaliser_url
+from radar.traitement.relevance import ScoreurPertinence
+
+log = logging.getLogger(__name__)
+
+
+# --------------------------------------------------------------------------- #
+# Chargement du moteur de navigation
+# --------------------------------------------------------------------------- #
+def charger_moteur(preference: str = "auto"):
+    """
+    Retourne (nom_moteur, async_playwright, fonction_stealth|None).
+    Ordre de préférence en mode "auto" : patchright > playwright + stealth.
+    """
+    if preference in ("auto", "patchright"):
+        try:
+            from patchright.async_api import async_playwright
+            return "patchright", async_playwright, None
+        except ImportError:
+            if preference == "patchright":
+                raise RuntimeError("patchright n'est pas installé : pip install patchright")
+            log.info("patchright absent -> repli sur playwright + playwright-stealth")
+
+    from playwright.async_api import async_playwright
+
+    stealth = None
+    try:  # playwright-stealth >= 2.0
+        from playwright_stealth import Stealth
+        _s = Stealth(navigator_languages_override=("fr-FR", "fr"))
+
+        async def stealth(context):
+            await _s.apply_stealth_async(context)
+    except ImportError:
+        try:  # playwright-stealth 1.x
+            from playwright_stealth import stealth_async
+
+            async def stealth(context):
+                context.on("page", lambda p: asyncio.ensure_future(stealth_async(p)))
+        except ImportError:
+            log.warning("playwright-stealth absent : furtivité réduite")
+    return "playwright", async_playwright, stealth
+
+
+def parser_proxy(proxy: str) -> Dict[str, str]:
+    """'http://user:pass@1.2.3.4:8080' -> format attendu par Playwright."""
+    p = urlparse(proxy if "://" in proxy else f"http://{proxy}")
+    cfg = {"server": f"{p.scheme}://{p.hostname}:{p.port}"}
+    if p.username:
+        cfg["username"] = p.username
+        cfg["password"] = p.password or ""
+    return cfg
+
+
+@dataclass
+class ResultatPage:
+    url_demandee: str
+    url_finale: str
+    statut: Optional[int]
+    html: str
+    bloque: bool
+    erreur: Optional[str] = None
+
+
+# --------------------------------------------------------------------------- #
+# Navigateur furtif
+# --------------------------------------------------------------------------- #
+class NavigateurFurtif:
+    """Gère le navigateur, les contextes (identités) et le chargement des pages."""
+
+    def __init__(self, cfg: ScraperConfig):
+        self.cfg = cfg
+        self.nom_moteur, self._async_playwright, self._stealth = charger_moteur(cfg.moteur)
+        self._pw = None
+        self.browser = None
+        self._ua_natif: Optional[str] = None
+        self._proxies = itertools.cycle(cfg.proxies) if cfg.proxies else None
+
+    async def __aenter__(self):
+        self._pw = await self._async_playwright().start()
+        args = [
+            "--disable-blink-features=AutomationControlled",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-dev-shm-usage",
+        ]
+        options = {"headless": self.cfg.headless, "args": args}
+        # Patchright est plus furtif avec le vrai Google Chrome s'il est installé.
+        if self.nom_moteur == "patchright":
+            try:
+                self.browser = await self._pw.chromium.launch(channel="chrome", **options)
+            except Exception:
+                self.browser = await self._pw.chromium.launch(**options)
+        else:
+            self.browser = await self._pw.chromium.launch(**options)
+
+        # UA natif, débarrassé de la mention "HeadlessChrome" qui trahit le mode headless.
+        ctx = await self.browser.new_context()
+        page = await ctx.new_page()
+        self._ua_natif = (await page.evaluate("navigator.userAgent")).replace("HeadlessChrome", "Chrome")
+        await ctx.close()
+        log.info("Moteur : %s | Chromium %s | headless=%s",
+                 self.nom_moteur, self.browser.version, self.cfg.headless)
+        return self
+
+    async def __aexit__(self, *exc):
+        if self.browser:
+            await self.browser.close()
+        if self._pw:
+            await self._pw.stop()
+
+    async def nouveau_contexte(self):
+        """Crée une nouvelle 'identité' : UA, viewport, proxy, langue, fuseau."""
+        if self.cfg.rotation_user_agent:
+            # On aligne la version de Chrome annoncée sur la version réelle du navigateur :
+            # sinon l'en-tête Sec-CH-UA (version réelle) contredit le User-Agent -> détection.
+            majeure = (self.browser.version or "0").split(".")[0]
+            ua = re.sub(r"(Chrome|Edg)/\d+\.0\.0\.0", rf"\g<1>/{majeure}.0.0.0",
+                        random.choice(self.cfg.user_agents))
+        else:
+            ua = self._ua_natif
+        viewport = random.choice(VIEWPORTS)
+        options = {
+            "user_agent": ua,
+            "viewport": viewport,
+            "screen": viewport,
+            "locale": self.cfg.locale,
+            "timezone_id": self.cfg.timezone,
+            "java_script_enabled": True,
+            "ignore_https_errors": True,
+            "extra_http_headers": {"Accept-Language": f"{self.cfg.locale},{self.cfg.locale[:2]};q=0.9,en;q=0.8"},
+        }
+        if self._proxies:
+            options["proxy"] = parser_proxy(next(self._proxies))
+        contexte = await self.browser.new_context(**options)
+        if self._stealth:
+            await self._stealth(contexte)
+        log.debug("Nouveau contexte : UA=%s | viewport=%s | proxy=%s",
+                  ua, viewport, options.get("proxy", {}).get("server"))
+        return contexte
+
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    async def _est_challenge(page) -> bool:
+        """
+        Détecte une page de challenge anti-bot. Les signatures HTML seules ne
+        suffisent pas (Cloudflare injecte aussi ses scripts/widgets dans des pages
+        normales) : on exige en plus une page quasi vide de texte visible.
+        """
+        try:
+            titre = (await page.title() or "").lower()
+            if any(m in titre for m in MARQUEURS_CHALLENGE_TITRE):
+                return True
+            html = (await page.content())[:300_000].lower()
+            if not any(m in html for m in MARQUEURS_CHALLENGE_HTML):
+                return False
+            longueur_texte = await page.evaluate("document.body ? document.body.innerText.length : 0")
+            return longueur_texte < 1500
+        except Exception:  # navigation en cours (ex : redirection après challenge)
+            return True
+
+    async def _simuler_humain(self, page):
+        """Mouvements de souris aléatoires + scroll progressif jusqu'en bas."""
+        try:
+            vp = page.viewport_size or {"width": 1280, "height": 800}
+            for _ in range(random.randint(2, 4)):
+                await page.mouse.move(random.randint(50, vp["width"] - 50),
+                                      random.randint(50, vp["height"] - 50),
+                                      steps=random.randint(8, 20))
+                await asyncio.sleep(random.uniform(0.1, 0.4))
+            hauteur = await page.evaluate("document.body ? document.body.scrollHeight : 0")
+            position = 0
+            while position < min(hauteur, 15_000):
+                pas = random.randint(300, 700)
+                await page.mouse.wheel(0, pas)
+                position += pas
+                await asyncio.sleep(random.uniform(0.15, 0.45))
+            await page.evaluate("window.scrollTo(0, 0)")
+        except Exception as exc:
+            log.debug("Simulation humaine interrompue : %s", exc)
+
+    async def charger(self, contexte, url: str) -> ResultatPage:
+        """Charge une page, attend le JS et les challenges, retourne le HTML rendu."""
+        page = await contexte.new_page()
+        try:
+            reponse = await page.goto(url, wait_until="domcontentloaded", timeout=self.cfg.timeout_ms)
+            statut = reponse.status if reponse else None
+            try:
+                await page.wait_for_load_state("networkidle", timeout=10_000)
+            except Exception:
+                pass  # sites avec polling permanent : on continue
+
+            # Attente passive d'un éventuel challenge JS (il se résout seul
+            # pour un navigateur jugé légitime). Aucun CAPTCHA n'est résolu.
+            bloque = await self._est_challenge(page)
+            attente = 0.0
+            while bloque and attente < self.cfg.attente_challenge_s:
+                await asyncio.sleep(2.0)
+                attente += 2.0
+                bloque = await self._est_challenge(page)
+            if attente and not bloque:
+                log.info("Challenge anti-bot franchi en %.0fs : %s", attente, url)
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=10_000)
+                except Exception:
+                    pass
+
+            if not bloque and self.cfg.simuler_humain:
+                await self._simuler_humain(page)
+
+            return ResultatPage(url, page.url, statut, await page.content(), bloque)
+        except Exception as exc:
+            return ResultatPage(url, url, None, "", False, erreur=f"{type(exc).__name__}: {exc}"[:500])
+        finally:
+            await page.close()
+
+
+# --------------------------------------------------------------------------- #
+# robots.txt
+# --------------------------------------------------------------------------- #
+class GestionRobots:
+    """Cache des robots.txt par domaine (téléchargés via requests)."""
+
+    def __init__(self, user_agent: str = "*"):
+        self._cache: Dict[str, Optional[RobotFileParser]] = {}
+        self.user_agent = user_agent
+
+    def autorise(self, url: str) -> bool:
+        p = urlparse(url)
+        base = f"{p.scheme}://{p.netloc}"
+        if base not in self._cache:
+            rp = None
+            try:
+                r = requests.get(f"{base}/robots.txt", timeout=10,
+                                 headers={"User-Agent": "Mozilla/5.0 (compatible; ProjetAcademiqueBI/1.0)"})
+                if r.status_code == 200:
+                    rp = RobotFileParser()
+                    rp.parse(r.text.splitlines())
+            except requests.RequestException:
+                pass
+            self._cache[base] = rp          # None = pas de robots.txt exploitable -> tout autorisé
+        rp = self._cache[base]
+        return True if rp is None else rp.can_fetch(self.user_agent, url)
+
+
+# --------------------------------------------------------------------------- #
+# Crawler
+# --------------------------------------------------------------------------- #
+class Crawler:
+    """Crawl best-first, à profondeur limitée, guidé par les mots-clés."""
+
+    def __init__(self, cfg: ScraperConfig, scoreur: ScoreurPertinence):
+        self.cfg = cfg
+        self.scoreur = scoreur
+        self.robots = GestionRobots()
+
+    async def executer(self, urls: List[str]) -> List[PageScrapee]:
+        async with NavigateurFurtif(self.cfg) as nav:
+            semaphore = asyncio.Semaphore(max(1, self.cfg.concurrence_sites))
+
+            async def borne(url):
+                async with semaphore:
+                    return await self._crawler_site(nav, url)
+
+            resultats = await asyncio.gather(*(borne(u) for u in urls), return_exceptions=True)
+
+        pages: List[PageScrapee] = []
+        for url, res in zip(urls, resultats):
+            if isinstance(res, Exception):
+                log.error("Échec du crawl de %s : %s", url, res)
+            else:
+                pages.extend(res)
+        return pages
+
+    async def _crawler_site(self, nav: NavigateurFurtif, url_racine: str) -> List[PageScrapee]:
+        url_racine = normaliser_url(url_racine if "://" in url_racine else f"https://{url_racine}")
+        domaine = domaine_de(url_racine)
+        log.info("=== Début du site %s ===", domaine)
+
+        # File de priorité : (-score, ordre, url, profondeur). Les URLs fournies passent en premier.
+        compteur = itertools.count()
+        file = [(-1e9, next(compteur), url_racine, 0)]
+        vus = {url_racine}
+        pages: List[PageScrapee] = []
+        hashes = set()
+        contexte = await nav.nouveau_contexte()
+
+        try:
+            while file and len(pages) < self.cfg.max_pages_par_site:
+                _, _, url, profondeur = heapq.heappop(file)
+
+                if self.cfg.respecter_robots and not self.robots.autorise(url):
+                    log.info("robots.txt interdit : %s", url)
+                    continue
+
+                # Tentatives avec rotation d'identité si blocage.
+                res = None
+                for tentative in range(1, self.cfg.tentatives + 1):
+                    res = await nav.charger(contexte, url)
+                    if not res.bloque and not res.erreur:
+                        break
+                    log.warning("[%s/%s] %s sur %s -> nouvelle identité", tentative,
+                                self.cfg.tentatives, "Bloqué" if res.bloque else res.erreur, url)
+                    await contexte.close()
+                    contexte = await nav.nouveau_contexte()
+                    await asyncio.sleep(random.uniform(self.cfg.delai_max, self.cfg.delai_max * 2))
+
+                page = PageScrapee(
+                    url_source=normaliser_url(res.url_finale or url),
+                    url_racine=url_racine, domaine=domaine, profondeur=profondeur,
+                    date_scraping=datetime.now(), statut_http=res.statut,
+                    moteur=nav.nom_moteur, bloque=res.bloque, erreur=res.erreur,
+                )
+
+                if res.html and not res.bloque:
+                    titre, markdown, liens = html_vers_markdown(res.html, res.url_finale or url)
+                    page.titre, page.contenu_markdown = titre, markdown
+                    empreinte = hash(markdown)
+                    if markdown and empreinte in hashes:
+                        log.info("Contenu dupliqué ignoré : %s", url)
+                        continue
+                    hashes.add(empreinte)
+                    vus.add(page.url_source)   # URL finale après redirection
+
+                    if profondeur < self.cfg.profondeur_max:
+                        self._ajouter_liens(file, compteur, vus, liens, domaine, profondeur + 1)
+
+                pages.append(page)
+                log.info("[%s] p=%d | %s | %s | %d mots", domaine, profondeur, res.statut,
+                         page.url_source, len(page.contenu_markdown.split()))
+                await asyncio.sleep(random.uniform(self.cfg.delai_min, self.cfg.delai_max))
+        finally:
+            await contexte.close()
+
+        log.info("=== Fin du site %s : %d page(s) ===", domaine, len(pages))
+        return pages
+
+    def _ajouter_liens(self, file, compteur, vus, liens, domaine, profondeur):
+        """Ajoute à la file les liens internes jugés pertinents."""
+        internes = [l for l in liens if est_lien_interne(l.url, domaine)]
+        # Jetons présents dans plus de la moitié des liens de la page : non discriminants.
+        frequences = Counter(j for l in internes for j in self.scoreur.jetons_lien(l.url, l.texte))
+        ignorer = frozenset(j for j, n in frequences.items()
+                            if len(internes) >= 6 and n > 0.5 * len(internes))
+        if ignorer:
+            log.debug("Jetons ignorés (trop fréquents) : %s", sorted(ignorer))
+        ajoutes = 0
+        for lien in internes:
+            if lien.url in vus:
+                continue
+            score = self.scoreur.score_lien(lien.url, lien.texte, ignorer)
+            if score < self.cfg.score_lien_min and not self.cfg.suivre_tous_liens:
+                continue
+            vus.add(lien.url)
+            # À score égal, on préfère les pages moins profondes.
+            heapq.heappush(file, (-(score - 0.1 * profondeur), next(compteur), lien.url, profondeur))
+            ajoutes += 1
+        log.debug("%d lien(s) pertinent(s) ajouté(s) (profondeur %d)", ajoutes, profondeur)
