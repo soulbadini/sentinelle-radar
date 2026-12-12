@@ -1,0 +1,127 @@
+# Sentinelle Radar : plateforme complète (application + HDFS + PostgreSQL + MongoDB)
+# Démarrage : docker compose up -d --build     Arrêt : docker compose down
+# Ne jamais utiliser "docker compose down -v" : cela effacerait toutes les données stockées.
+# Tous les ports sont liés à 127.0.0.1 : rien n'est exposé sur le réseau.
+
+name: sentinelle-radar
+
+services:
+  # ---------- HDFS : pages brutes (HTML, Markdown) et réponses de l'IA ----------
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: sentinelle-radar-namenode
+    hostname: namenode
+    restart: unless-stopped
+    environment:
+      CLUSTER_NAME: sentinelle-radar
+    env_file: ./infra/hadoop.env
+    ports:
+      - "127.0.0.1:${HDFS_UI_PORT:-9870}:9870"
+    volumes:
+      - hdfs_namenode:/hadoop/dfs/name
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9870/ > /dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
+  datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: sentinelle-radar-datanode
+    hostname: datanode
+    restart: unless-stopped
+    environment:
+      SERVICE_PRECONDITION: "namenode:9870"
+    env_file: ./infra/hadoop.env
+    volumes:
+      - hdfs_datanode:/hadoop/dfs/data
+    depends_on:
+      - namenode
+
+  # Tâche ponctuelle : crée le dossier racine dans HDFS puis s'arrête
+  hdfs-init:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: sentinelle-radar-hdfs-init
+    env_file: ./infra/hadoop.env
+    environment:
+      HDFS_RACINE: ${HDFS_RACINE:-/sentinelle-radar/raw}
+    entrypoint: ["bash", "-c"]
+    # L'entrypoint de l'image est remplacé : l'adresse HDFS est donc passée explicitement (-fs)
+    command: ["hdfs dfsadmin -fs hdfs://namenode:9000 -safemode wait && hdfs dfs -fs hdfs://namenode:9000 -mkdir -p $$HDFS_RACINE && echo \"Dossier HDFS pret : $$HDFS_RACINE\""]
+    restart: "no"
+    depends_on:
+      namenode: { condition: service_healthy }
+      datanode: { condition: service_started }
+
+  # ---------- PostgreSQL : sessions, pages explorées, tables d'indicateurs (Superset) ----------
+  postgres:
+    image: postgres:16
+    container_name: sentinelle-radar-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${PG_DB:-sentinelle_radar}
+      POSTGRES_USER: ${PG_USER:-sentinelle}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?Definir PG_PASSWORD dans .env}
+    ports:
+      - "127.0.0.1:${PG_PORT:-5433}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ---------- MongoDB : lignes extraites (colonnes variables), schémas de l'IA, articles ----------
+  mongo:
+    image: mongo:7
+    container_name: sentinelle-radar-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-sentinelle}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Definir MONGO_PASSWORD dans .env}
+      MONGO_INITDB_DATABASE: ${MONGO_DB:-sentinelle_radar}
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27017}:27017"
+    volumes:
+      - mongo_data:/data/db
+      - ./infra/mongo/init.js:/docker-entrypoint-initdb.d/01-init.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ---------- Application Sentinelle Radar (Streamlit + pipeline) ----------
+  radar:
+    build: .
+    image: sentinelle-radar:latest
+    container_name: sentinelle-radar-app
+    restart: unless-stopped
+    env_file: ./.env
+    environment:
+      HDFS_URL: http://namenode:9870
+      HDFS_USER: ${HDFS_USER:-root}
+      HDFS_RACINE: ${HDFS_RACINE:-/sentinelle-radar/raw}
+      PG_DSN: postgresql://${PG_USER:-sentinelle}:${PG_PASSWORD}@postgres:5432/${PG_DB:-sentinelle_radar}
+      MONGO_URI: mongodb://${MONGO_USER:-sentinelle}:${MONGO_PASSWORD}@mongo:27017/?authSource=admin
+      MONGO_DB: ${MONGO_DB:-sentinelle_radar}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8502}:8502"
+    shm_size: "1gb"
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      namenode: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+      mongo:    { condition: service_healthy }
+
+  # Services ajoutés par pull request au fil du projet :
+  #   sources (solution de secours sans URL : Gemini, GDELT, RSS, Wikipédia, YouTube), superset
+
+volumes:
+  hdfs_namenode:
+  hdfs_datanode:
+  pg_data:
+  mongo_data:
