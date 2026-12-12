@@ -1,0 +1,27 @@
+# Registre des flux RSS de Sentinelle Radar (responsable : Souleymane).
+# Flux généralistes, économie et technologie, en français et en anglais : ils servent à toutes les études,
+# la découverte ne garde que les articles qui citent les mots-clés.
+#
+# Vérification du 9/12/2026 : 14 flux sur 14 répondent et robots.txt les autorise.
+# Avant d'utiliser un nouveau flux, le vérifier depuis la machine centrale :
+#   python -m sources --verifier-flux
+# puis passer « verifie » à true (ou « actif » à false s'il ne répond pas ou si robots.txt l'interdit).
+# Un flux avec actif: false n'est jamais lu.
+
+flux:
+  # ---------------- Français ----------------
+  - {nom: lemonde_une,        langue: fr, rubrique: generale,    url: "https://www.lemonde.fr/rss/une.xml",                 actif: true, verifie: true}
+  - {nom: lemonde_economie,   langue: fr, rubrique: economie,    url: "https://www.lemonde.fr/economie/rss_full.xml",       actif: true, verifie: true}
+  - {nom: france24_fr,        langue: fr, rubrique: generale,    url: "https://www.france24.com/fr/rss",                    actif: true, verifie: true}
+  - {nom: rfi_fr,             langue: fr, rubrique: generale,    url: "https://www.rfi.fr/fr/rss",                          actif: true, verifie: true}
+  - {nom: hespress_fr,        langue: fr, rubrique: maroc,       url: "https://fr.hespress.com/feed",                       actif: true, verifie: true}
+  - {nom: frandroid,          langue: fr, rubrique: technologie, url: "https://www.frandroid.com/feed",                     actif: true, verifie: true}
+  - {nom: 01net,              langue: fr, rubrique: technologie, url: "https://www.01net.com/feed/",                        actif: true, verifie: true}
+  # ---------------- Anglais ----------------
+  - {nom: bbc_news,           langue: en, rubrique: generale,    url: "https://feeds.bbci.co.uk/news/rss.xml",              actif: true, verifie: true}
+  - {nom: bbc_business,       langue: en, rubrique: economie,    url: "https://feeds.bbci.co.uk/news/business/rss.xml",     actif: true, verifie: true}
+  - {nom: bbc_technology,     langue: en, rubrique: technologie, url: "https://feeds.bbci.co.uk/news/technology/rss.xml",   actif: true, verifie: true}
+  - {nom: guardian_world,     langue: en, rubrique: generale,    url: "https://www.theguardian.com/world/rss",              actif: true, verifie: true}
+  - {nom: guardian_business,  langue: en, rubrique: economie,    url: "https://www.theguardian.com/business/rss",           actif: true, verifie: true}
+  - {nom: guardian_technology, langue: en, rubrique: technologie, url: "https://www.theguardian.com/technology/rss",         actif: true, verifie: true}
+  - {nom: france24_en,        langue: en, rubrique: generale,    url: "https://www.france24.com/en/rss",                    actif: true, verifie: true}
