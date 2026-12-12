@@ -1,4 +1,4 @@
-# Sentinelle Radar : plateforme complète (application + HDFS + PostgreSQL + MongoDB)
+# Sentinelle Radar : plateforme complète (application + HDFS + PostgreSQL + MongoDB + Superset)
 # Démarrage : docker compose up -d --build     Arrêt : docker compose down
 # Ne jamais utiliser "docker compose down -v" : cela effacerait toutes les données stockées.
 # Tous les ports sont liés à 127.0.0.1 : rien n'est exposé sur le réseau.
@@ -117,11 +117,28 @@ services:
       postgres: { condition: service_healthy }
       mongo:    { condition: service_healthy }
 
-  # Services ajoutés par pull request au fil du projet :
-  #   sources (solution de secours sans URL : Gemini, GDELT, RSS, Wikipédia, YouTube), superset
+  # ---------- Apache Superset : tableaux de bord sur les tables d'indicateurs PostgreSQL ----------
+  superset:
+    build: ./infra/superset
+    image: sentinelle-radar-superset:latest
+    container_name: sentinelle-radar-superset
+    restart: unless-stopped
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:?Definir SUPERSET_SECRET_KEY dans .env}
+      SUPERSET_ADMIN_USER: ${SUPERSET_ADMIN_USER:-admin}
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:?Definir SUPERSET_ADMIN_PASSWORD dans .env}
+      SUPERSET_PORT: ${SUPERSET_PORT:-8088}
+      SENTINELLE_DB_URI: postgresql+psycopg2://${PG_USER:-sentinelle}:${PG_PASSWORD}@postgres:5432/${PG_DB:-sentinelle_radar}
+    ports:
+      - "127.0.0.1:${SUPERSET_PORT:-8088}:8088"
+    volumes:
+      - superset_home:/app/superset_home
+    depends_on:
+      postgres: { condition: service_healthy }
 
 volumes:
   hdfs_namenode:
   hdfs_datanode:
   pg_data:
   mongo_data:
+  superset_home:

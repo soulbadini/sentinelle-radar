@@ -83,9 +83,9 @@ streamlit run app/app.py
 
 ### Option C : plateforme complète (application + HDFS + PostgreSQL + MongoDB)
 
-C'est l'installation de la machine centrale. Elle est utile surtout pour ceux qui travaillent sur le stockage (Doua) ou les tableaux de bord (Abdellah).
+C'est l'installation de la machine centrale, avec Superset pour les tableaux de bord. Elle est utile surtout pour ceux qui travaillent sur le stockage (Doua) ou les tableaux de bord (Abdellah).
 
-1. Dans `.env`, remplacer les deux `changer_moi` (`PG_PASSWORD` et `MONGO_PASSWORD`) par des mots de passe de votre choix.
+1. Dans `.env`, remplacer chaque `changer_moi` (`PG_PASSWORD`, `MONGO_PASSWORD`, `SUPERSET_SECRET_KEY`, `SUPERSET_ADMIN_PASSWORD`) par une valeur de votre choix (voir `.env.example` pour générer la clé secrète de Superset).
 2. Lancer :
 
 ```powershell
@@ -93,7 +93,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-- Application : **http://localhost:8502** ; interface HDFS : **http://localhost:9870**.
+- Application : **http://localhost:8502** ; interface HDFS : **http://localhost:9870** ; Superset : **http://localhost:8088**.
 - Arrêt : `docker compose down`. **Jamais** `docker compose down -v`, qui efface toutes les données.
 - Détails et vérifications : `docs/infra.md`.
 
@@ -106,8 +106,10 @@ Un essai sur un site d'entraînement, fait pour être exploré, permet de vérif
 | Champ | Valeur |
 |---|---|
 | Objectif | Comparer les prix et les notes des livres par catégorie |
-| Mots-clés | livre, prix, note, catégorie, stock |
+| Mots-clés | book, price, rating, stock, category |
 | URL | https://books.toscrape.com |
+
+**Attention à la langue des mots-clés :** le site est en anglais, les mots-clés doivent donc être en anglais. Avec des mots-clés en français, aucune page n'est jugée pertinente : l'outil ne suit aucun lien, n'envoie rien à l'IA et affiche 0 ligne.
 
 **Résultat attendu :** un tableau avec le titre, la catégorie, le prix, la note et la disponibilité des livres, puis des graphiques.
 
@@ -120,13 +122,13 @@ Autres essais déjà réalisés par le groupe : PC portables (https://www.ultrap
 Utile pour tester sa partie sans passer par l'interface :
 
 ```powershell
-python -m radar.main --urls "https://books.toscrape.com" --objectif "Comparer les prix des livres" --mots-cles "livre,prix,note" --max-pages 10
+python -m radar.main --urls "https://books.toscrape.com" --objectif "Comparer les prix des livres" --mots-cles "book,price,rating" --max-pages 10
 ```
 
 Avec Docker, ajouter la commande à la fin de `docker run … sentinelle-radar`, par exemple :
 
 ```powershell
-docker run --rm -it --env-file .env --shm-size=1g -v "${PWD}\data:/app/data" sentinelle-radar python -m radar.main --urls "https://books.toscrape.com" --objectif "Comparer les prix des livres" --mots-cles "livre,prix,note" --max-pages 10
+docker run --rm -it --env-file .env --shm-size=1g -v "${PWD}\data:/app/data" sentinelle-radar python -m radar.main --urls "https://books.toscrape.com" --objectif "Comparer les prix des livres" --mots-cles "book,price,rating" --max-pages 10
 ```
 
 Toutes les options : `python -m radar.main --help`.
@@ -152,7 +154,7 @@ Sans Docker : `pip install -r requirements.txt` après le `git pull`, au cas où
 | `error during connect` ou `Cannot connect to the Docker daemon` | Démarrer Docker Desktop et attendre qu'il soit prêt |
 | `port is already allocated` | Une autre application utilise le port : arrêter l'ancien conteneur (`docker ps`, puis `docker stop <id>`) |
 | `Could not set lock on file … scraping.duckdb` | La base est ouverte par une autre collecte : arrêter l'application (Ctrl + C) et la relancer |
-| Aucune ligne extraite, mais des pages explorées | Vérifier la clé dans `.env` ; essayer une URL plus précise (page de catégorie ou d'article plutôt que page d'accueil) |
+| Aucune ligne extraite, mais des pages explorées | Mettre les mots-clés **dans la langue du site** (sinon le score de pertinence reste à 0 et aucune page n'est envoyée à l'IA) ; vérifier la clé dans `.env` ; essayer une URL plus précise (page de catégorie ou d'article) |
 | Erreur 503 ou 429 de Gemini | Modèle surchargé ou quota gratuit atteint : l'application essaie un autre modèle ; sinon attendre quelques minutes |
 | `ModuleNotFoundError: No module named 'radar'` | Lancer la commande depuis la racine du dépôt, pas depuis un sous-dossier |
 
