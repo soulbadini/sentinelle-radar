@@ -1,5 +1,7 @@
 # Scraper BI : crawler furtif, scoring local et DuckDB
 
+> **Tester sur son poste :** suivre le [guide de démarrage](GUIDE_DEMARRAGE.md) (installation, clé Gemini, Docker ou Python, premier essai, problèmes fréquents).
+
 Application Python autonome (aucune API payante) qui :
 
 1. crawle des sites (profondeur limitée), en suivant uniquement les liens internes pertinents ;
@@ -60,7 +62,10 @@ sentinelle-radar/
 │   │   └── rapport.py      # graphiques et analyses                            → Abdellah
 │   └── stockage/
 │       └── database.py     # stockage (DuckDB aujourd'hui -> HDFS, PostgreSQL, MongoDB) → Doua
-├── docs/                   # documentation du projet
+├── sources/                # sans URL fournie : sites proposés par l'IA, articles RSS et GDELT → Souleymane
+├── infra/                  # configuration HDFS, PostgreSQL, MongoDB (docker compose)        → Souleymane
+├── tests/                  # tests (python -m pytest)
+├── docs/                   # documentation du projet (une fiche par partie)
 ├── Dockerfile, .dockerignore
 ├── requirements.txt, .env.example
 └── README.md
@@ -70,7 +75,7 @@ sentinelle-radar/
 └── exports/session_<id>_*.csv
 ```
 
-Intégration Docker, machine centrale et sources de découverte (GDELT, RSS, URL de départ) → Souleymane.
+Intégration Docker, machine centrale et solution de secours sans URL (`sources/`) → Souleymane.
 
 Toutes les commandes se lancent **depuis la racine du dépôt**.
 

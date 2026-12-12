@@ -50,6 +50,10 @@ def construire_parser() -> argparse.ArgumentParser:
     g.add_argument("--fichier-urls", help="Fichier texte : une URL par ligne")
     g.add_argument("--objectif", required=True, help="Objectif de recherche en langage naturel")
     g.add_argument("--mots-cles", required=True, type=liste_csv, help="Mots-clés séparés par des virgules")
+    g.add_argument("--max-sites-decouverte", type=int, default=6,
+                   help="Sans URL fournie : nb max de sites proposés par l'IA")
+    g.add_argument("--max-articles-decouverte", type=int, default=10,
+                   help="Sans URL fournie : nb max d'articles de presse (RSS + GDELT)")
 
     g = p.add_argument_group("Crawl")
     g.add_argument("--profondeur", type=int, default=2, help="Profondeur max (0 = URLs fournies seulement)")
@@ -96,6 +100,27 @@ def lire_lignes(chemin: str) -> List[str]:
             if l.strip() and not l.strip().startswith("#")]
 
 
+def urls_par_decouverte(args, log) -> List[str]:
+    """Aucune URL fournie : la solution de secours (dossier sources/) cherche les URL de départ.
+    L'IA propose des sites, GDELT et les flux RSS des articles récents. Trace dans data/decouverte/."""
+    from sources import decouvrir, enregistrer
+
+    etape("0/5 Aucune URL fournie : recherche des URL de départ (IA, GDELT, RSS)")
+    client = None
+    if args.ia != "aucune":
+        try:
+            client = creer_client(args.ia)
+        except RuntimeError as exc:
+            log.warning("IA indisponible pour la découverte : %s", exc)
+    res = decouvrir(args.objectif, args.mots_cles, max_sites=args.max_sites_decouverte,
+                    max_articles=args.max_articles_decouverte, langues=("fr", "en"), client_ia=client)
+    trace = enregistrer(res, Path(args.db).parent / "decouverte")
+    for erreur in res.erreurs:
+        log.warning("Découverte : %s", erreur)
+    log.info("Découverte : %s (trace : %s)", res.resume(), trace)
+    return res.urls()
+
+
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):      # accents corrects dans la console Windows
         sys.stdout.reconfigure(encoding="utf-8")
@@ -113,8 +138,10 @@ def main(argv=None) -> int:
 
     urls = (liste_csv(args.urls) if args.urls else []) + (lire_lignes(args.fichier_urls) if args.fichier_urls else [])
     if not urls:
-        log.error("Aucune URL fournie (--urls ou --fichier-urls).")
-        return 2
+        urls = urls_par_decouverte(args, log)
+        if not urls:
+            log.error("Aucune URL fournie, et la découverte (IA, GDELT, RSS) n'en a trouvé aucune.")
+            return 2
     proxies = args.proxies + (lire_lignes(args.fichier_proxies) if args.fichier_proxies else [])
 
     cfg = ScraperConfig(
