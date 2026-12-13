@@ -21,12 +21,13 @@ import logging
 import sys
 import time
 from pathlib import Path
-from typing import List
+from typing import List, Tuple
 
 from radar.config import OllamaConfig, ScraperConfig
 from radar.stockage.database import BaseDeDonnees
 from radar.ia.llm import creer_client, definir_schema, extraire_lignes
-from radar.traitement.relevance import ScoreurPertinence, verifier_ollama
+from radar.traitement.notions import elargir
+from radar.traitement.relevance import ScoreurPertinence, choisir_pages, verifier_ollama
 from radar.crawler.scraper import Crawler
 
 
@@ -100,9 +101,10 @@ def lire_lignes(chemin: str) -> List[str]:
             if l.strip() and not l.strip().startswith("#")]
 
 
-def urls_par_decouverte(args, log) -> List[str]:
+def urls_par_decouverte(args, log) -> Tuple[List[str], List[str]]:
     """Aucune URL fournie : la solution de secours (dossier sources/) cherche les URL de départ.
-    L'IA propose des sites, GDELT et les flux RSS des articles récents. Trace dans data/decouverte/."""
+    L'IA propose des sites, GDELT et les flux RSS des articles récents. Trace dans data/decouverte/.
+    Retourne (URL de départ, mots-clés de presse en français et en anglais)."""
     from sources import decouvrir, enregistrer
 
     etape("0/5 Aucune URL fournie : recherche des URL de départ (IA, GDELT, RSS)")
@@ -118,7 +120,7 @@ def urls_par_decouverte(args, log) -> List[str]:
     for erreur in res.erreurs:
         log.warning("Découverte : %s", erreur)
     log.info("Découverte : %s (trace : %s)", res.resume(), trace)
-    return res.urls()
+    return res.urls(), res.mots_cles_presse
 
 
 def main(argv=None) -> int:
@@ -137,8 +139,9 @@ def main(argv=None) -> int:
     log = logging.getLogger("main")
 
     urls = (liste_csv(args.urls) if args.urls else []) + (lire_lignes(args.fichier_urls) if args.fichier_urls else [])
+    mots_presse: List[str] = []
     if not urls:
-        urls = urls_par_decouverte(args, log)
+        urls, mots_presse = urls_par_decouverte(args, log)
         if not urls:
             log.error("Aucune URL fournie, et la découverte (IA, GDELT, RSS) n'en a trouvé aucune.")
             return 2
@@ -158,8 +161,12 @@ def main(argv=None) -> int:
         log.warning("Ollama désactivé : le score sera calculé uniquement en local (BM25).")
         ollama.actif = False
 
-    scoreur = ScoreurPertinence(args.objectif, args.mots_cles, langue=args.langue, ollama=ollama)
-    log.info("Objectif : %s | Termes BM25 : %s", args.objectif, sorted(set(scoreur.requete)))
+    client_ia = None
+    if args.ia != "aucune":
+        try:
+            client_ia = creer_client(args.ia)
+        except RuntimeError as exc:
+            log.warning("IA indisponible : %s", exc)
 
     debut = time.perf_counter()
     with BaseDeDonnees(args.db) as db:
@@ -167,13 +174,14 @@ def main(argv=None) -> int:
         print(f"SESSION_ID={session_id}", flush=True)       # lu par l'interface (app.py)
         log.info("Session %s : %d URL(s), profondeur %d", session_id, len(urls), cfg.profondeur_max)
 
-        # 1) L'IA lit l'objectif et décide des colonnes du tableau
-        client_ia, schema = None, None
+        # 1) L'IA propose synonymes et traductions, puis décide des colonnes du tableau
+        elargissement = elargir(client_ia, args.sujet, args.objectif, args.mots_cles)
+        scoreur = ScoreurPertinence(args.objectif, args.mots_cles, ollama=ollama,
+                                    elargissement=elargissement, mots_presse=mots_presse)
+        log.info("Objectif : %s | Notions : %s", args.objectif,
+                 " ; ".join(" = ".join(f.texte for f in n.formes) for n in scoreur.notions))
+        schema = None
         if args.ia != "aucune":
-            try:
-                client_ia = creer_client(args.ia)
-            except RuntimeError as exc:
-                log.warning("IA indisponible : %s", exc)
             if client_ia:
                 etape(f"1/5 L'IA ({client_ia.nom}) définit les colonnes du tableau")
                 try:
@@ -198,10 +206,7 @@ def main(argv=None) -> int:
         # 4) Extraction des lignes par l'IA, sur les pages les plus pertinentes
         nb_lignes = 0
         if client_ia and schema:
-            candidates = sorted(
-                (p for p in pages if p.contenu_markdown and not p.bloque
-                 and p.score_pertinence_objectif >= args.score_min_ia),
-                key=lambda p: p.score_pertinence_objectif, reverse=True)[: args.max_pages_ia]
+            candidates = choisir_pages(pages, args.score_min_ia, args.max_pages_ia)
             etape(f"4/5 Extraction par l'IA sur {len(candidates)} page(s) pertinente(s)")
             deja_vues = set()       # le même élément peut apparaître sur plusieurs pages
             for i, p in enumerate(candidates, 1):
