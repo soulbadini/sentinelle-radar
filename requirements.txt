@@ -9,7 +9,6 @@ lxml==6.2.1
 markdownify==1.2.4
 
 # --- Pertinence (100 % local) ---
-rank-bm25==0.2.2
 snowballstemmer==3.2.1
 requests==2.34.2            # robots.txt + appel optionnel à Ollama (local)
 pyyaml>=6.0               # registre des flux RSS (sources/)

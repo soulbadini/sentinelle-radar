@@ -166,7 +166,7 @@ local = 100 × (0.7 × BM25_normalisé + 0.3 × couverture_mots_clés)
 score = local                       (sans Ollama)
 score = 0.5 × local + 0.5 × LLM     (avec --ollama-modele)
 ```
-- BM25 (`rank-bm25`) est calculé sur des blocs d'environ 180 mots, avec stopwords FR/EN et racinisation Snowball (ainsi « tarification » et « tarifs » donnent la même racine `tarif`). Une page vaut son meilleur bloc, et le score est normalisé par le meilleur de la session.
+- BM25 est calculé sur des blocs d'environ 180 mots et sur des « notions » : un mot-clé, ses pluriels (racinisation Snowball en français et en anglais), ses synonymes et ses traductions proposés par l'IA. Une page vaut son meilleur bloc, et le score est normalisé par le meilleur de la session. Une page sans aucun mot-clé, sous aucune forme, n'est pas envoyée à l'IA (détails : [docs/traitement.md](docs/traitement.md)).
 - La couverture est la part des mots-clés présents dans la page (insensible à la casse et aux accents, pluriels tolérés).
 - Ollama (`ollama pull llama3.1:8b`) renvoie une note de 0 à 100 au format JSON. Si le serveur est indisponible, on retombe sur le score local.
 

@@ -109,7 +109,7 @@ Un essai sur un site d'entraînement, fait pour être exploré, permet de vérif
 | Mots-clés | book, price, rating, stock, category |
 | URL | https://books.toscrape.com |
 
-**Attention à la langue des mots-clés :** le site est en anglais, les mots-clés doivent donc être en anglais. Avec des mots-clés en français, aucune page n'est jugée pertinente : l'outil ne suit aucun lien, n'envoie rien à l'IA et affiche 0 ligne.
+**Attention à la langue des mots-clés :** le site est en anglais. Avec une clé Gemini, l'IA traduit les mots-clés ; sans IA, il faut les saisir en anglais. Sinon, aucune page n'est jugée pertinente : l'outil ne suit aucun lien, n'envoie rien à l'IA et affiche 0 ligne.
 
 **Résultat attendu :** un tableau avec le titre, la catégorie, le prix, la note et la disponibilité des livres, puis des graphiques.
 
@@ -154,7 +154,7 @@ Sans Docker : `pip install -r requirements.txt` après le `git pull`, au cas où
 | `error during connect` ou `Cannot connect to the Docker daemon` | Démarrer Docker Desktop et attendre qu'il soit prêt |
 | `port is already allocated` | Une autre application utilise le port : arrêter l'ancien conteneur (`docker ps`, puis `docker stop <id>`) |
 | `Could not set lock on file … scraping.duckdb` | La base est ouverte par une autre collecte : arrêter l'application (Ctrl + C) et la relancer |
-| Aucune ligne extraite, mais des pages explorées | Mettre les mots-clés **dans la langue du site** (sinon le score de pertinence reste à 0 et aucune page n'est envoyée à l'IA) ; vérifier la clé dans `.env` ; essayer une URL plus précise (page de catégorie ou d'article) |
+| Aucune ligne extraite, mais des pages explorées | Sans IA, mettre les mots-clés **dans la langue du site** (sinon le score de pertinence reste à 0 et aucune page n'est envoyée à l'IA) ; vérifier la clé dans `.env` ; essayer une URL plus précise (page de catégorie ou d'article) |
 | Erreur 503 ou 429 de Gemini | Modèle surchargé ou quota gratuit atteint : l'application essaie un autre modèle ; sinon attendre quelques minutes |
 | `ModuleNotFoundError: No module named 'radar'` | Lancer la commande depuis la racine du dépôt, pas depuis un sous-dossier |
 
