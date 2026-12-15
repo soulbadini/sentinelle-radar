@@ -96,10 +96,29 @@ def test_page_sans_aucun_mot_cle_n_est_pas_envoyee_a_l_ia():
     assert choisir_pages(pages, 5.0, 15) == []
 
 
+def test_mot_cle_en_partie_present_page_gardee():
+    """Cas Hespress : l'article écrit « véhicules électriques », jamais « voiture électrique », et l'IA n'est pas là."""
+    article = page("Le virage de l'électrique", "La production de véhicules électriques progresse au Maroc. " * 6 + REMPLISSAGE)
+    autres = [page(f"Actu {i}", f"Au Maroc, {REMPLISSAGE}") for i in range(4)]
+    s = scores([article, *autres], "Suivre l'actualité au Maroc", ["voiture électrique"])
+    assert s[0] > 25 and max(s[1:]) < 5
+    assert [p.titre for p in choisir_pages([article, *autres], 5, 15)] == ["Le virage de l'électrique"]
+
+
 def test_sans_mot_cle_l_objectif_suffit():
     pages = [page("Lait", "Le prix du lait augmente. " + REMPLISSAGE), page("Budget", REMPLISSAGE)]
     a, b = scores(pages, "Suivre le prix du lait", [])
     assert a == 70 and b == 0
+
+
+def test_mot_cle_present_partout_compte_encore():
+    """Cas UltraPC : « PC portable » est sur toutes les pages, « prix » sur l'accueil seulement (ailleurs : « DH »).
+    Les pages de PC portables ne doivent pas tomber au niveau d'une page sans rapport."""
+    produits = "PC portable Asus 15 pouces, 8 Go, 5 999 DH. PC portable Lenovo, 16 Go, 7 499 DH. "
+    pages = [page(f"PC portable {i} | Boutique", produits * 15) for i in range(4)] + \
+            [page("Accueil | Meilleur prix", "Bienvenue. Nos PC portable et écrans. " * 5)]
+    s = scores(pages, "Comparer les prix des PC portables au Maroc", ["pc portable", "prix"])
+    assert min(s[:4]) > 35          # 17,8 avant la correction
 
 
 def test_section_utile_dans_une_longue_page():
@@ -121,6 +140,14 @@ def test_choisir_pages_ordre_plafond_et_doublons():
         [("même texte", 80), ("Même  texte", 90), ("autre", 50), ("encore", 40), ("hors sujet", 2)])]
     assert [p.titre for p in choisir_pages(pages, 5, 2)] == ["1", "2"]
     assert [p.titre for p in choisir_pages(pages, 5, 15)] == ["1", "2", "3"]
+
+
+def test_meme_liste_dans_un_autre_ordre_envoyee_une_fois():
+    """Cas UltraPC : ?order=product.price.asc et ?order=product.price.desc."""
+    lignes = ["PC Zen : 4 999 DH", "PC Pro : 7 999 DH", "PC Max : 9 999 DH"]
+    pages = [page("asc", "\n".join(lignes), score_pertinence_objectif=60),
+             page("desc", "\n".join(reversed(lignes)), score_pertinence_objectif=50)]
+    assert [p.titre for p in choisir_pages(pages, 5, 15)] == ["asc"]
 
 
 # ---------------- liens ---------------- #

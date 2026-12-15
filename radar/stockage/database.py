@@ -72,6 +72,24 @@ CREATE TABLE IF NOT EXISTS occurrences_mots_cles (
     occurrences  INTEGER
 );
 
+-- Enrichissement des pages par radar/traitement/textes.py
+CREATE TABLE IF NOT EXISTS analyse_textes (
+    page_id            BIGINT,
+    session_id         BIGINT,
+    domaine            VARCHAR,
+    langue             VARCHAR,       -- code ISO 639-1
+    sentiment          VARCHAR,       -- positif | neutre | negatif, NULL si la page n'est pas un texte
+    note_sentiment     DOUBLE,        -- de -1 à 1
+    methode_sentiment  VARCHAR        -- ia | lexique
+);
+CREATE TABLE IF NOT EXISTS concurrents_cites (
+    page_id      BIGINT,
+    session_id   BIGINT,
+    domaine      VARCHAR,
+    concurrent   VARCHAR,
+    occurrences  INTEGER
+);
+
 CREATE SEQUENCE IF NOT EXISTS seq_donnees START 1;
 CREATE TABLE IF NOT EXISTS donnees_extraites (
     id               BIGINT PRIMARY KEY DEFAULT nextval('seq_donnees'),
@@ -191,6 +209,16 @@ class BaseDeDonnees:
         log.info("%d page(s) enregistrée(s) dans %s (session %s)", len(pages), self.chemin, session_id)
         return len(pages)
 
+    def enregistrer_analyses(self, session_id: int, pages: List[PageScrapee]) -> None:
+        """Langue, sentiment et concurrents cités des pages déjà insérées."""
+        analyses = [[p.id, session_id, p.domaine, p.langue, p.sentiment, p.note_sentiment, p.methode_sentiment]
+                    for p in pages if p.langue or p.sentiment]
+        cites = [[p.id, session_id, p.domaine, nom, n] for p in pages for nom, n in p.concurrents_cites.items()]
+        if analyses:
+            self.con.executemany("INSERT INTO analyse_textes VALUES (?, ?, ?, ?, ?, ?, ?)", analyses)
+        if cites:
+            self.con.executemany("INSERT INTO concurrents_cites VALUES (?, ?, ?, ?, ?)", cites)
+
     # ------------------------------------------------------------------ #
     def top_pages(self, session_id: int, n: int = 10):
         return self.con.execute(
@@ -211,6 +239,8 @@ class BaseDeDonnees:
             "pages": f"SELECT * EXCLUDE (contenu_markdown) FROM pages WHERE session_id = {sid}",
             "occurrences_mots_cles": f"SELECT * FROM occurrences_mots_cles WHERE session_id = {sid}",
             "synthese_domaines": f"SELECT * FROM v_synthese_domaines WHERE session_id = {sid}",
+            "analyse_textes": f"SELECT * FROM analyse_textes WHERE session_id = {sid}",
+            "concurrents_cites": f"SELECT * FROM concurrents_cites WHERE session_id = {sid}",
             "donnees_extraites": f"SELECT * FROM donnees_extraites WHERE session_id = {sid}",
         }.items():
             chemin = (Path(dossier) / f"session_{sid}_{nom}.csv").as_posix()
