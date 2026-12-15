@@ -36,6 +36,7 @@ from urllib.robotparser import RobotFileParser
 import requests
 
 from radar.config import (
+    HTML_BRUT_MAX,
     MARQUEURS_CHALLENGE_HTML,
     MARQUEURS_CHALLENGE_TITRE,
     VIEWPORTS,
@@ -354,10 +355,12 @@ class Crawler:
                     date_scraping=datetime.now(), statut_http=res.statut,
                     moteur=nav.nom_moteur, bloque=res.bloque, erreur=res.erreur,
                 )
+                page.html_brut = (res.html or "")[:HTML_BRUT_MAX]     # gardé aussi si bloqué : diagnostic
 
                 if res.html and not res.bloque:
                     titre, markdown, liens = html_vers_markdown(res.html, res.url_finale or url)
                     page.titre, page.contenu_markdown = titre, markdown
+                    page.markdown_brut = markdown     # copie : le nettoyage modifie contenu_markdown
                     empreinte = hash(markdown)
                     if markdown and empreinte in hashes:
                         log.info("Contenu dupliqué ignoré : %s", url)

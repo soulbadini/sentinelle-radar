@@ -123,6 +123,9 @@ class OllamaConfig:
     max_caracteres: int = 6000           # contenu envoyé au LLM (tronqué)
 
 
+HTML_BRUT_MAX = 2_000_000   # caractères de HTML brut gardés par page (environ 2 Mo)
+
+
 @dataclass
 class PageScrapee:
     """Une page récupérée puis enrichie (scores, mots-clés)."""
@@ -138,6 +141,9 @@ class PageScrapee:
     moteur: str = ""
     bloque: bool = False                 # challenge anti-bot non franchi
     erreur: Optional[str] = None
+    # --- copies brutes, prises avant tout nettoyage (pour HDFS) ---
+    html_brut: str = ""                  # HTML tel que le navigateur l'a affiché (HTML_BRUT_MAX au plus)
+    markdown_brut: str = ""              # Markdown avant le nettoyage de radar/traitement
     # --- enrichissements (relevance.py) ---
     mots_cles_trouves: List[str] = field(default_factory=list)
     occurrences: dict = field(default_factory=dict)      # {mot_cle: nb}
