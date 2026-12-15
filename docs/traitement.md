@@ -97,6 +97,22 @@ python -m radar.traitement.comparer --session 1
 
 La commande liste les pages gardées, ajoutées et retirées par le nouveau calcul. `--ia auto` ajoute les synonymes.
 
+### Mesure du 15 décembre (10 pages par site, sans IA)
+
+Mêmes pages notées par l'ancien calcul (sans nettoyage) et par le nouveau.
+
+| Site | Objectif | Pages envoyées à l'IA avant | après | Mots retirés par le nettoyage |
+|---|---|---|---|---|
+| fr.hespress.com | voitures électriques (« voiture électrique », BYD, Tesla) | 10, toutes hors sujet | 0 | 4 268 sur 14 973 (29 %) |
+| ultrapc.ma | prix des PC portables (« pc portable », prix) | 10 | 10 | 809 sur 20 195 (4 %) |
+
+- **Hespress** : aucune des 10 pages ne parlait de voitures électriques. L'ancien calcul les envoyait quand même à
+  l'IA (elles contenaient « Maroc ») : 10 appels inutiles évités. Le crawler ne trouve pas les articles depuis
+  l'accueil : il faut partir d'URL d'articles (`sources/`).
+- **UltraPC** : toutes les pages sont pertinentes, toutes restent envoyées. La mesure a révélé deux défauts, corrigés
+  ensuite : « pc portable », présent sur toutes les pages, ne comptait plus face à « prix », presque absent
+  (les prix sont écrits « DH ») ; et une même liste triée par prix croissant puis décroissant partait deux fois.
+
 ## À faire dans les autres parties
 
 - **Doua** : reprendre `enregistrer_analyses` et les deux tables dans la version PostgreSQL de `BaseDeDonnees`.

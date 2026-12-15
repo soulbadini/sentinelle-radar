@@ -180,8 +180,9 @@ class ScoreurPertinence:
         for n in notions:
             frequences = [b.frequence(n) for b in blocs]
             contenant = sum(1 for tf, _ in frequences if tf)
-            # Rareté de la notion (IDF) : une idée présente partout ne départage pas les pages.
-            idf = math.log(1 + (len(blocs) - contenant + 0.5) / (contenant + 0.5))
+            # Rareté de la notion (IDF), lissée : une idée rare compte plus, mais une idée présente partout
+            # (« pc portable » dans le titre de chaque page d'UltraPC) compte encore.
+            idf = math.log(1 + (len(blocs) + 1) / (contenant + 0.5))
             for i, (tf, presente) in enumerate(frequences):
                 norme = K1 * (1 - B + B * blocs[i].longueur / longueur_moyenne)
                 scores[i] += n.poids * idf * tf * (K1 + 1) / (tf + norme)
@@ -266,12 +267,16 @@ def verifier_ollama(cfg: OllamaConfig) -> bool:
 
 
 def choisir_pages(pages: Sequence[PageScrapee], score_min: float, maximum: int) -> List[PageScrapee]:
-    """Pages à envoyer à l'IA : les plus pertinentes, sans page au contenu identique (quota économisé)."""
+    """Pages à envoyer à l'IA : les plus pertinentes, sans page au contenu identique (quota économisé).
+
+    Deux pages qui ont les mêmes lignes dans un autre ordre (liste triée par prix croissant, puis décroissant)
+    comptent comme identiques.
+    """
     choisies, contenus = [], set()
     for p in sorted(pages, key=lambda p: p.score_pertinence_objectif, reverse=True):
         if not p.contenu_markdown or p.bloque or p.score_pertinence_objectif < score_min:
             continue
-        contenu = " ".join(mots_de(p.contenu_markdown))
+        contenu = tuple(sorted({" ".join(mots_de(l)) for l in p.contenu_markdown.splitlines()} - {""}))
         if contenu not in contenus:
             contenus.add(contenu)
             choisies.append(p)

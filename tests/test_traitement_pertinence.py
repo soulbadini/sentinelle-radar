@@ -102,6 +102,16 @@ def test_sans_mot_cle_l_objectif_suffit():
     assert a == 70 and b == 0
 
 
+def test_mot_cle_present_partout_compte_encore():
+    """Cas UltraPC : « PC portable » est sur toutes les pages, « prix » sur l'accueil seulement (ailleurs : « DH »).
+    Les pages de PC portables ne doivent pas tomber au niveau d'une page sans rapport."""
+    produits = "PC portable Asus 15 pouces, 8 Go, 5 999 DH. PC portable Lenovo, 16 Go, 7 499 DH. "
+    pages = [page(f"PC portable {i} | Boutique", produits * 15) for i in range(4)] + \
+            [page("Accueil | Meilleur prix", "Bienvenue. Nos PC portable et écrans. " * 5)]
+    s = scores(pages, "Comparer les prix des PC portables au Maroc", ["pc portable", "prix"])
+    assert min(s[:4]) > 35          # 17,8 avant la correction
+
+
 def test_section_utile_dans_une_longue_page():
     longue = page("Accueil", REMPLISSAGE * 10 + "Abonnement : tarif 99 DH par mois. " + REMPLISSAGE * 10)
     evoque = page("Blog", "Un tarif. " + REMPLISSAGE * 3)
@@ -121,6 +131,14 @@ def test_choisir_pages_ordre_plafond_et_doublons():
         [("même texte", 80), ("Même  texte", 90), ("autre", 50), ("encore", 40), ("hors sujet", 2)])]
     assert [p.titre for p in choisir_pages(pages, 5, 2)] == ["1", "2"]
     assert [p.titre for p in choisir_pages(pages, 5, 15)] == ["1", "2", "3"]
+
+
+def test_meme_liste_dans_un_autre_ordre_envoyee_une_fois():
+    """Cas UltraPC : ?order=product.price.asc et ?order=product.price.desc."""
+    lignes = ["PC Zen : 4 999 DH", "PC Pro : 7 999 DH", "PC Max : 9 999 DH"]
+    pages = [page("asc", "\n".join(lignes), score_pertinence_objectif=60),
+             page("desc", "\n".join(reversed(lignes)), score_pertinence_objectif=50)]
+    assert [p.titre for p in choisir_pages(pages, 5, 15)] == ["asc"]
 
 
 # ---------------- liens ---------------- #
