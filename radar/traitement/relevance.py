@@ -14,6 +14,7 @@ Choix des pages et des liens, 100 % local (aucune API payante) :
 Formule du score final `score_pertinence_objectif` (0 → 100) :
 
     local = 100 × (0.7 × BM25_normalisé + 0.3 × couverture_mots_clés)
+    page avec une partie d'un mot-clé seulement (« électrique ») : local × 0.5
     page sans aucun mot-clé, même sous une autre forme : local × 0.05
     si Ollama actif : score = 0.5 × local + 0.5 × score_llm
     sinon           : score = local
@@ -48,6 +49,8 @@ ECART_MAX = 3                          # « voitures 100 % électriques » compt
 CREDIT_DESORDRE = 0.5                  # tous les mots sont dans le bloc, mais séparés
 CREDIT_PARTIEL = 0.2                   # « voiture » seul, pour « voiture électrique »
 FACTEUR_SANS_MOT_CLE = 0.05
+FACTEUR_MOT_CLE_PARTIEL = 0.5          # « véhicules électriques » pour « voiture électrique », sans synonyme de l'IA
+PART_MAX_PARTIE_RARE = 0.5             # ... si ce mot est sur la moitié des pages au plus
 
 
 def decouper_en_blocs(texte: str, taille: int = TAILLE_BLOC) -> List[str]:
@@ -159,8 +162,29 @@ class ScoreurPertinence:
             corrigees.append(copie)
         return corrigees
 
+    @staticmethod
+    def _pages_avec_partie_rare(pages: List[PageScrapee], notions: List[Notion]) -> set:
+        """Pages qui contiennent un mot d'un mot-clé composé, si ce mot est rare dans la collecte.
+
+        « électrique », sur 1 page sur 10, signale l'article sur les véhicules électriques ;
+        « voiture », sur toutes les pages, ne départage rien.
+        """
+        textes = [Bloc(f"{p.titre}\n{p.contenu_markdown}") for p in pages]
+        trouvees = set()
+        for n in notions:
+            if not n.ouvre:
+                continue
+            for f in n.formes:
+                if len(f.jetons) < 2:
+                    continue
+                for j in f.jetons:
+                    avec = {i for i, t in enumerate(textes) if t._positions(j)}
+                    if len(avec) <= PART_MAX_PARTIE_RARE * len(pages):
+                        trouvees |= avec
+        return trouvees
+
     def _scores_bm25(self, pages: List[PageScrapee]) -> List[tuple[float, bool]]:
-        """(score du meilleur bloc, page contenant au moins un mot-clé) pour chaque page.
+        """(score du meilleur bloc, facteur de présence des mots-clés : 1, 0.5 ou 0.05) pour chaque page.
 
         Une page vaut son meilleur bloc : une section « Tarifs » dans une longue page doit ressortir.
         Le titre est ajouté à chaque bloc, car il dit de quoi parle toute la page.
@@ -175,7 +199,7 @@ class ScoreurPertinence:
             return [(0.0, False)] * len(pages)
 
         longueur_moyenne = sum(b.longueur for b in blocs) / len(blocs) or 1.0
-        scores, presence = [0.0] * len(blocs), [False] * len(pages)
+        scores, presence = [0.0] * len(blocs), [FACTEUR_SANS_MOT_CLE] * len(pages)
         notions = self._notions_corrigees(vocabulaire)
         for n in notions:
             frequences = [b.frequence(n) for b in blocs]
@@ -186,10 +210,12 @@ class ScoreurPertinence:
             for i, (tf, presente) in enumerate(frequences):
                 norme = K1 * (1 - B + B * blocs[i].longueur / longueur_moyenne)
                 scores[i] += n.poids * idf * tf * (K1 + 1) / (tf + norme)
-                if presente and n.ouvre:
-                    presence[proprietaires[i]] = True
+                if n.ouvre and presente:
+                    presence[proprietaires[i]] = 1.0
+        for i in self._pages_avec_partie_rare(pages, notions):
+            presence[i] = max(presence[i], FACTEUR_MOT_CLE_PARTIEL)
         if not any(n.ouvre for n in notions):          # aucun mot-clé fourni : l'objectif suffit
-            presence = [True] * len(pages)
+            presence = [1.0] * len(pages)
         meilleurs = [0.0] * len(pages)
         for i, s in zip(proprietaires, scores):
             meilleurs[i] = max(meilleurs[i], s)
@@ -206,12 +232,11 @@ class ScoreurPertinence:
         valides = [p for p in pages if p.contenu_markdown and not p.bloque]
         resultats = self._scores_bm25(valides)
         max_bm25 = max((s for s, _ in resultats), default=0.0)
-        for p, (score, presente) in zip(valides, resultats):
+        for p, (score, facteur) in zip(valides, resultats):
             bm25_norm = score / max_bm25 if max_bm25 > 0 else 0.0
             couverture = (len(p.mots_cles_trouves) / len(self.mots_cles)) if self.mots_cles else 0.0
             local = 100.0 * (0.7 * bm25_norm + 0.3 * couverture)
-            if not presente:
-                local *= FACTEUR_SANS_MOT_CLE
+            local *= facteur
 
             if self.ollama.actif:
                 p.score_llm = self._score_ollama(p)

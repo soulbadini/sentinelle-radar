@@ -96,6 +96,15 @@ def test_page_sans_aucun_mot_cle_n_est_pas_envoyee_a_l_ia():
     assert choisir_pages(pages, 5.0, 15) == []
 
 
+def test_mot_cle_en_partie_present_page_gardee():
+    """Cas Hespress : l'article écrit « véhicules électriques », jamais « voiture électrique », et l'IA n'est pas là."""
+    article = page("Le virage de l'électrique", "La production de véhicules électriques progresse au Maroc. " * 6 + REMPLISSAGE)
+    autres = [page(f"Actu {i}", f"Au Maroc, {REMPLISSAGE}") for i in range(4)]
+    s = scores([article, *autres], "Suivre l'actualité au Maroc", ["voiture électrique"])
+    assert s[0] > 25 and max(s[1:]) < 5
+    assert [p.titre for p in choisir_pages([article, *autres], 5, 15)] == ["Le virage de l'électrique"]
+
+
 def test_sans_mot_cle_l_objectif_suffit():
     pages = [page("Lait", "Le prix du lait augmente. " + REMPLISSAGE), page("Budget", REMPLISSAGE)]
     a, b = scores(pages, "Suivre le prix du lait", [])

@@ -32,6 +32,9 @@ Une **notion** réunit un mot-clé et ses autres écritures :
 - Une page vaut son meilleur bloc de 180 mots ; son titre est ajouté à chaque bloc.
 - **Une page sans aucun mot-clé, sous aucune forme, n'est pas envoyée à l'IA** (score × 0,05). Avant, un article de
   Hespress sans rapport passait parce qu'il contenait « Maroc ».
+- Une page qui ne contient qu'**une partie** d'un mot-clé (« véhicules électriques » pour « voiture électrique »,
+  sans synonyme de l'IA) est gardée avec un score divisé par 2, si ce mot est rare dans la collecte (la moitié des
+  pages au plus) : « électrique » départage les pages, « voiture », présent partout, non.
 - `choisir_pages` écarte les pages au contenu identique, pour économiser le quota.
 - Sans URL fournie, les mots-clés de presse trouvés par `sources/` servent aussi au score.
 
@@ -99,19 +102,22 @@ La commande liste les pages gardées, ajoutées et retirées par le nouveau calc
 
 ### Mesure du 15 décembre (10 pages par site, sans IA)
 
-Mêmes pages notées par l'ancien calcul (sans nettoyage) et par le nouveau.
+Mêmes pages notées par l'ancien calcul (sans nettoyage) et par le nouveau. Trois collectes réelles ; la dernière,
+avec le code final :
 
-| Site | Objectif | Pages envoyées à l'IA avant | après | Mots retirés par le nettoyage |
+| Site | Objectif | Pages envoyées à l'IA avant | après | Texte retiré par le nettoyage |
 |---|---|---|---|---|
-| fr.hespress.com | voitures électriques (« voiture électrique », BYD, Tesla) | 10, toutes hors sujet | 0 | 4 268 sur 14 973 (29 %) |
-| ultrapc.ma | prix des PC portables (« pc portable », prix) | 10 | 10 | 809 sur 20 195 (4 %) |
+| fr.hespress.com | voitures électriques (« voiture électrique », BYD, Tesla) | 9, dont 1 sur le sujet | 2, dont 1 sur le sujet | 28 % |
+| ultrapc.ma | prix des PC portables (« pc portable », prix) | 10 | 9 (un doublon trié autrement écarté) | 4 % |
 
-- **Hespress** : aucune des 10 pages ne parlait de voitures électriques. L'ancien calcul les envoyait quand même à
-  l'IA (elles contenaient « Maroc ») : 10 appels inutiles évités. Le crawler ne trouve pas les articles depuis
-  l'accueil : il faut partir d'URL d'articles (`sources/`).
-- **UltraPC** : toutes les pages sont pertinentes, toutes restent envoyées. La mesure a révélé deux défauts, corrigés
-  ensuite : « pc portable », présent sur toutes les pages, ne comptait plus face à « prix », presque absent
-  (les prix sont écrits « DH ») ; et une même liste triée par prix croissant puis décroissant partait deux fois.
+- **Hespress** : la seule page sur le sujet (« le virage de l'électrique ») est gardée, et passe en tête ; 7 pages
+  hors sujet ne partent plus à l'IA. La 2e page envoyée parle d'armement : elle ne cite « l'électrique » que dans un
+  lien vers l'autre article (score 14, contre 31). Le crawler trouve peu d'articles depuis l'accueil : il faut
+  partir d'URL d'articles (`sources/`).
+- **UltraPC** : toutes les pages parlent de PC portables ; seule la même liste triée par prix décroissant est écartée.
+- **Défauts révélés par les collectes, corrigés** : « pc portable », présent sur toutes les pages, ne comptait plus ;
+  une même liste triée autrement partait deux fois ; sans IA, l'article qui écrit « véhicules électriques », jamais
+  « voiture électrique », était écarté (il est maintenant gardé, score divisé par 2).
 
 ## À faire dans les autres parties
 
