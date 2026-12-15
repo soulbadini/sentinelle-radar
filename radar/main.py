@@ -26,6 +26,7 @@ from typing import List, Tuple
 from radar.config import OllamaConfig, ScraperConfig
 from radar.stockage.database import BaseDeDonnees
 from radar.ia.llm import creer_client, definir_schema, extraire_lignes
+from radar.traitement.nettoyage import nettoyer_pages
 from radar.traitement.notions import elargir
 from radar.traitement.relevance import ScoreurPertinence, choisir_pages, verifier_ollama
 from radar.crawler.scraper import Crawler
@@ -198,8 +199,9 @@ def main(argv=None) -> int:
         # 2) Crawl furtif + Markdown
         etape("2/5 Crawl des sites")
         pages = asyncio.run(Crawler(cfg, scoreur).executer(urls))
-        # 3) Pertinence (BM25) + stockage des pages
+        # 3) Nettoyage, pertinence (BM25) et stockage des pages
         etape("3/5 Calcul de la pertinence et stockage des pages")
+        nettoyer_pages(pages)
         scoreur.scorer(pages)
         db.inserer_pages(session_id, pages)
 
