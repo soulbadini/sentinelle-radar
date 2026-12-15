@@ -110,7 +110,6 @@ class ScraperConfig:
     suivre_tous_liens: bool = False      # True = suit aussi les liens non pertinents
     score_lien_min: float = 1.0          # score mini d'un lien pour être suivi
     simuler_humain: bool = True          # mouvements souris + scroll progressif
-    langue: str = "fr"                   # langue pour stopwords / racinisation
 
 
 @dataclass
@@ -147,4 +146,10 @@ class PageScrapee:
     score_pertinence_objectif: float = 0.0
     nb_mots: int = 0
     hash_contenu: str = ""
+    # --- analyse des textes (traitement/textes.py) ---
+    langue: Optional[str] = None         # code ISO 639-1
+    sentiment: Optional[str] = None      # positif | neutre | negatif ; None si la page n'est pas un texte
+    note_sentiment: Optional[float] = None               # de -1 à 1
+    methode_sentiment: Optional[str] = None              # ia | lexique
+    concurrents_cites: dict = field(default_factory=dict)  # {nom: nb}
     id: Optional[int] = None             # attribué par la base (database.py)

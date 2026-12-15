@@ -29,6 +29,7 @@ from radar.ia.llm import creer_client, definir_schema, extraire_lignes
 from radar.traitement.nettoyage import nettoyer_pages
 from radar.traitement.notions import elargir
 from radar.traitement.relevance import ScoreurPertinence, choisir_pages, verifier_ollama
+from radar.traitement.textes import analyser_textes
 from radar.crawler.scraper import Crawler
 
 
@@ -77,13 +78,15 @@ def construire_parser() -> argparse.ArgumentParser:
     g.add_argument("--delai-max", type=float, default=4.0)
     g.add_argument("--timeout", type=int, default=45, help="Timeout de navigation (s)")
     g.add_argument("--sans-simulation", action="store_true", help="Désactiver souris/scroll simulés")
-    g.add_argument("--langue", choices=["fr", "en"], default="fr")
 
     g = p.add_argument_group("Extraction en tableau par IA (générique, colonnes décidées par l'IA)")
     g.add_argument("--ia", choices=["auto", "gemini", "ollama", "aucune"], default="auto",
                    help="auto = Gemini si clé dans .env, sinon Ollama s'il tourne, sinon pas d'extraction")
     g.add_argument("--max-pages-ia", type=int, default=15, help="Nb max de pages envoyées à l'IA (les + pertinentes)")
     g.add_argument("--score-min-ia", type=float, default=5.0, help="Score de pertinence mini pour l'envoi à l'IA")
+
+    g.add_argument("--max-textes-ia", type=int, default=12,
+                   help="Nb max d'articles et d'avis lus par l'IA pour le sentiment (6 par appel)")
 
     g = p.add_argument_group("Score sémantique par LLM local (optionnel)")
     g.add_argument("--ollama-modele", help="Note aussi la pertinence avec Ollama (ex: llama3.1:8b)")
@@ -155,7 +158,6 @@ def main(argv=None) -> int:
         rotation_user_agent=not args.ua_natif, proxies=proxies,
         respecter_robots=not args.ignorer_robots, suivre_tous_liens=args.suivre_tous,
         score_lien_min=args.score_lien_min, simuler_humain=not args.sans_simulation,
-        langue=args.langue,
     )
     ollama = OllamaConfig(actif=bool(args.ollama_modele), modele=args.ollama_modele or "", url=args.ollama_url)
     if ollama.actif and not verifier_ollama(ollama):
@@ -230,10 +232,20 @@ def main(argv=None) -> int:
                 except Exception as exc:
                     log.error("[IA %d/%d] échec sur %s : %s", i, len(candidates), p.url_source, exc)
 
-        etape("5/5 Terminé")
+        # 5) Langue, sentiment et concurrents cités
+        etape("5/5 Analyse des textes (langue, sentiment, concurrents cités)")
+        try:
+            concurrents = analyser_textes(pages, args.objectif, args.mots_cles, elargissement.concurrents,
+                                          client=client_ia, max_textes_ia=args.max_textes_ia)
+            db.enregistrer_analyses(session_id, pages)
+            log.info("Concurrents cités : %s", ", ".join(concurrents[:15]) or "aucun")
+        except Exception as exc:        # les pages et les lignes sont déjà enregistrées
+            log.error("Analyse des textes impossible : %s", exc)
+
+        etape("Terminé")
         db.cloturer_session(session_id, len(pages))
 
-        # 5) Résumé console
+        # 6) Résumé console
         ok = sum(1 for p in pages if not p.bloque and not p.erreur)
         if schema:
             print(f"\n{nb_lignes} ligne(s) extraite(s) par l'IA ({schema['entite']}) -> table donnees_extraites")
