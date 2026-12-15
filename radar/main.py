@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import List, Tuple
 
 from radar.config import OllamaConfig, ScraperConfig
-from radar.stockage.database import BaseDeDonnees
+from radar.stockage.plateforme import BasePlateforme as BaseDeDonnees
 from radar.ia.llm import creer_client, definir_schema, extraire_lignes
 from radar.traitement.nettoyage import nettoyer_pages
 from radar.traitement.notions import elargir
