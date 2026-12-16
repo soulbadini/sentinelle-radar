@@ -5,3 +5,6 @@ data/
 exports/
 rapports/
 runs/
+
+# Fichiers de relecture des pull requests
+*.diff
