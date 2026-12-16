@@ -4,6 +4,7 @@ main.py
 Point d'entrée en ligne de commande.
 
 Pipeline :  URLs  ->  crawl furtif (scraper.py)  ->  HTML -> Markdown (extractor.py)
+            + vidéos YouTube et articles Wikipédia (sources/complements.py)
             ->  pertinence BM25 / Ollama (relevance.py)  ->  DuckDB (database.py)
             ->  graphiques + CSV (rapport.py)
 
@@ -57,6 +58,15 @@ def construire_parser() -> argparse.ArgumentParser:
                    help="Sans URL fournie : nb max de sites proposés par l'IA")
     g.add_argument("--max-articles-decouverte", type=int, default=10,
                    help="Sans URL fournie : nb max d'articles de presse (RSS + GDELT)")
+
+    g = p.add_argument_group("Sources complémentaires par API (dossier sources/)")
+    g.add_argument("--sans-youtube", action="store_true", help="Ne pas chercher de vidéos YouTube")
+    g.add_argument("--sans-wikipedia", action="store_true", help="Ne pas chercher d'articles Wikipédia")
+    g.add_argument("--max-videos", type=int, default=10, help="Nb max de vidéos YouTube par langue")
+    g.add_argument("--jours-wikipedia", type=int, default=30, help="Période des pages vues Wikipédia (jours)")
+    g.add_argument("--region", default="", help="Code pays à 2 lettres (ex. MA) : YouTube privilégie ce pays")
+    g.add_argument("--ia-sur-api", action="store_true",
+                   help="Envoyer aussi les vidéos et articles Wikipédia à l'extraction des lignes du tableau")
 
     g = p.add_argument_group("Crawl")
     g.add_argument("--profondeur", type=int, default=2, help="Profondeur max (0 = URLs fournies seulement)")
@@ -125,6 +135,32 @@ def urls_par_decouverte(args, log) -> Tuple[List[str], List[str]]:
         log.warning("Découverte : %s", erreur)
     log.info("Découverte : %s (trace : %s)", res.resume(), trace)
     return res.urls(), res.mots_cles_presse
+
+
+def pages_complementaires(args, elargissement, log) -> list:
+    """YouTube et Wikipédia (dossier sources/) : une page Markdown par vidéo et par article, ajoutée à celles
+    du crawler. Wikipédia porte sur les concurrents probables proposés par l'IA, sinon sur les mots-clés.
+    Trace (avec les pages vues par jour) dans data/complements/."""
+    if args.sans_youtube and args.sans_wikipedia:
+        return []
+    from sources.complements import collecter, enregistrer, vers_pages
+
+    noms = list(getattr(elargissement, "concurrents", None) or []) or args.mots_cles
+    res = collecter(args.objectif, args.mots_cles, noms_wikipedia=noms,
+                    avec_youtube=not args.sans_youtube, avec_wikipedia=not args.sans_wikipedia,
+                    max_videos=args.max_videos, jours_wikipedia=args.jours_wikipedia, region=args.region or None)
+    trace = enregistrer(res, Path(args.db).parent / "complements")
+    for erreur in res.erreurs:
+        log.warning("Sources complémentaires : %s", erreur)
+    log.info("Sources complémentaires : %s (trace : %s)", res.resume(), trace)
+    return vers_pages(res)
+
+
+def pages_pour_extraction(pages, inclure_api: bool = False) -> list:
+    """Pages proposées à l'extraction des lignes du tableau : sans les vidéos YouTube ni les articles Wikipédia
+    (sauf --ia-sur-api). Elles servent au sentiment, à la part de voix et aux pages vues, et ne doivent pas
+    prendre les places des pages des sites (--max-pages-ia)."""
+    return list(pages) if inclure_api else [p for p in pages if not (p.moteur or "").startswith("api-")]
 
 
 def main(argv=None) -> int:
@@ -201,6 +237,8 @@ def main(argv=None) -> int:
         # 2) Crawl furtif + Markdown
         etape("2/5 Crawl des sites")
         pages = asyncio.run(Crawler(cfg, scoreur).executer(urls))
+        etape("2/5 Recherche sur YouTube et Wikipédia")
+        pages += pages_complementaires(args, elargissement, log)
         # 3) Nettoyage, pertinence (BM25) et stockage des pages
         etape("3/5 Calcul de la pertinence et stockage des pages")
         nettoyer_pages(pages)
@@ -210,7 +248,8 @@ def main(argv=None) -> int:
         # 4) Extraction des lignes par l'IA, sur les pages les plus pertinentes
         nb_lignes = 0
         if client_ia and schema:
-            candidates = choisir_pages(pages, args.score_min_ia, args.max_pages_ia)
+            candidates = choisir_pages(pages_pour_extraction(pages, args.ia_sur_api),
+                                       args.score_min_ia, args.max_pages_ia)
             etape(f"4/5 Extraction par l'IA sur {len(candidates)} page(s) pertinente(s)")
             deja_vues = set()       # le même élément peut apparaître sur plusieurs pages
             for i, p in enumerate(candidates, 1):

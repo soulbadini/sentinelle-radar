@@ -52,6 +52,42 @@ Les tests n'appellent ni le réseau ni l'IA (faux clients).
 - GDELT est parfois lent ou injoignable : il est alors écarté pour cette recherche, sans bloquer la collecte.
 - L'interface (app/app.py) exige encore au moins une URL à l'étape 3 : à rendre facultatif (tâche de Nada).
 
+## YouTube et Wikipédia (`sources/youtube.py`, `sources/wikipedia.py`, `sources/complements.py`)
+
+Ces deux sources sont interrogées **par API**, avec ou sans URL fournie, juste après le crawl.
+Chaque vidéo et chaque article devient une page Markdown (`moteur` = `api-youtube` ou `api-wikipedia`) ajoutée
+aux pages du crawler : le traitement et l'extraction par l'IA les prennent comme les autres pages.
+
+| Source | Ce qui est récupéré | Limites |
+|---|---|---|
+| YouTube Data API v3 | Pour chaque langue (fr, en) : les vidéos les plus pertinentes des 12 derniers mois pour les mots-clés (« \| » = OU), leurs vues, « j'aime » et nombre de commentaires, et jusqu'à 20 commentaires par vidéo | Clé personnelle obligatoire (`YOUTUBE_API_KEY`). Quota gratuit : 10 000 unités par jour ; une recherche coûte 100 unités, le reste 1 unité. Budget par étude : `YOUTUBE_QUOTA_ETUDE` (1 000 par défaut, soit environ 4 études complètes par jour et par clé). |
+| Wikipédia | Pour chaque concurrent probable proposé par l'IA (sinon chaque mot-clé), 8 au plus : l'article en français et en anglais (liens interlangues), son introduction et ses pages vues par jour sur 30 jours (visiteurs humains) | Aucune clé. Un nom sans article est ignoré. |
+
+**Données personnelles** : aucun nom ni identifiant d'auteur de commentaire n'est gardé ; les e-mails et
+numéros de téléphone écrits dans les commentaires et les descriptions sont masqués. La clé YouTube n'apparaît
+ni dans les journaux ni dans la trace `data/complements/`.
+
+**Extraction du tableau** : les pages YouTube et Wikipédia ne sont pas envoyées à l'extraction des lignes par l'IA
+(elles prendraient les places des pages des sites, `--max-pages-ia`). Elles servent au sentiment, aux concurrents
+cités et aux pages vues. Option `--ia-sur-api` pour les y inclure quand même.
+
+**Pays** : sans `--region` (ou `YOUTUBE_REGION`), un mot-clé anglais comme « laptop » ramène surtout des vidéos
+américaines. Avec `--region MA`, YouTube privilégie les vidéos visibles au Maroc.
+
+**Wikipédia et le User-Agent** : Wikimedia limite les robots sans moyen de contact (erreur HTTP 429, puis attente).
+Renseigner `USER_AGENT` dans `.env` avec l'adresse du dépôt ; les appels sont espacés d'1 s (`WIKIPEDIA_DELAI`).
+
+**Obtenir sa clé YouTube** (gratuit, 5 minutes) : console Google Cloud → créer un projet → « API et services » →
+activer **YouTube Data API v3** → « Identifiants » → « Créer des identifiants » → **Clé API** → la restreindre à
+YouTube Data API v3 → la coller dans `.env` (`YOUTUBE_API_KEY=...`). Chacun utilise sa propre clé, ne la partage
+jamais. Sans clé, YouTube est simplement ignoré.
+
+```powershell
+# Seules, pour voir ce qui est trouvé (sans IA ni collecte)
+python -m sources --complements --mots-cles "pc portable,laptop" --noms "Jumia,Electroplanet" --region MA
+# Dans le pipeline : automatique ; options --sans-youtube, --sans-wikipedia, --max-videos, --jours-wikipedia, --region
+```
+
 ## À faire dans les autres parties
 
 **Nada (interface, `app/app.py`)**
@@ -74,3 +110,12 @@ Les tests n'appellent ni le réseau ni l'IA (faux clients).
   langue : le score de pertinence (BM25) doit en tenir compte, sinon les pages d'une autre langue ont un score de 0
   et ne sont pas envoyées à l'IA. La découverte fournit déjà des mots-clés dans les deux langues
   (`res.mots_cles_presse`), réutilisables pour le score.
+
+**Suite YouTube et Wikipédia**
+- **Nada** : les cases « Chercher aussi dans : YouTube, Wikipédia » de la maquette correspondent aux options
+  `--sans-youtube` et `--sans-wikipedia` de `radar.main`.
+- **Doua** : les pages vues Wikipédia et les statistiques YouTube sont dans `sources.complements.series(res)`
+  (lignes source, nom, langue, indicateur, date, valeur) et dans la trace `data/complements/` ; les ranger dans
+  une table PostgreSQL d'indicateurs pour Superset.
+- **Abdellah** : les pages `api-youtube` et `api-wikipedia` servent surtout à la part de voix, au sentiment
+  (commentaires) et à l'intérêt du public (pages vues).
