@@ -20,7 +20,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 from .http import ClientPoli, SourceIndisponible
 
@@ -146,4 +146,45 @@ def chercher(noms: list[str], langues: tuple[str, ...] = ("fr", "en"), jours: in
             res.articles.append(article)
 
     log.info("wikipedia : %d article(s) pour %d nom(s), %d appel(s)", len(res.articles), len(noms), res.appels)
+    return res
+
+
+_PAGE = re.compile(r"^([a-z]{2,3})(?:\.m)?\.wikipedia\.org$")
+
+
+def article_du_lien(url: str) -> tuple[str, str] | None:
+    """(langue, titre) d'une adresse d'article Wikipédia, ou None."""
+    p = urlsplit(url or "")
+    m = _PAGE.match((p.hostname or "").lower())
+    if not m or not p.path.startswith("/wiki/") or len(p.path) <= 6:
+        return None
+    return m.group(1), unquote(p.path[6:]).replace("_", " ")
+
+
+def depuis_liens(liens: list[str], jours: int = 30, client=None,
+                 maintenant: datetime | None = None) -> ResultatWikipedia:
+    """Articles donnés par l'utilisateur (bibliothèque de sources) : introduction et pages vues, sans recherche."""
+    res = ResultatWikipedia()
+    articles = list(dict.fromkeys(a for a in map(article_du_lien, liens or []) if a))
+    if not articles:
+        return res
+    client = client or ClientPoli(delai_min=float(os.getenv("WIKIPEDIA_DELAI", 1.0)), timeout=30)
+    api = _Api(client, res)
+    fin = (maintenant or datetime.now(timezone.utc)) - timedelta(days=1)
+    debut = fin - timedelta(days=jours - 1)
+    for langue, titre in articles:
+        article = {"source": "wikipedia", "nom": titre, "langue": langue, "titre": titre,
+                   "url": f"https://{langue}.wikipedia.org/wiki/{quote(titre.replace(' ', '_'))}",
+                   "extrait": "", "vues_par_jour": {}, "vues_total": None}
+        try:
+            article["extrait"] = extrait(api, langue, titre)
+        except SourceIndisponible as e:
+            res.erreurs.append(f"Wikipédia / {titre} / {langue} / extrait : {e}")
+        try:
+            article["vues_par_jour"] = pages_vues(api, langue, titre, debut, fin)
+            article["vues_total"] = sum(article["vues_par_jour"].values())
+        except SourceIndisponible as e:
+            res.erreurs.append(f"Wikipédia / {titre} / {langue} / pages vues : {e}")
+        res.articles.append(article)
+    log.info("wikipedia : %d article(s) depuis les liens de l'utilisateur", len(res.articles))
     return res

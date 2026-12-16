@@ -59,6 +59,16 @@ def construire_parser() -> argparse.ArgumentParser:
     g.add_argument("--max-articles-decouverte", type=int, default=10,
                    help="Sans URL fournie : nb max d'articles de presse (RSS + GDELT)")
 
+    g = p.add_argument_group("Bibliothèque de sources de l'utilisateur (python -m sources.bibliotheque)")
+    g.add_argument("--mes-sources", nargs="?", const="*", default=None, metavar="ETIQUETTES",
+                   help="Ajouter les sources de la bibliothèque : toutes, ou celles des étiquettes données "
+                        "(ex. --mes-sources presse,informatique)")
+    g.add_argument("--uniquement-mes-sources", action="store_true",
+                   help="Seulement les URL fournies et la bibliothèque : ni sites proposés par l'IA, "
+                        "ni presse, ni recherche YouTube ou Wikipédia par mot-clé")
+    g.add_argument("--bibliotheque", help="Fichier de la bibliothèque (défaut : sources_utilisateur.json "
+                                          "dans le dossier de --db)")
+
     g = p.add_argument_group("Sources complémentaires par API (dossier sources/)")
     g.add_argument("--sans-youtube", action="store_true", help="Ne pas chercher de vidéos YouTube")
     g.add_argument("--sans-wikipedia", action="store_true", help="Ne pas chercher d'articles Wikipédia")
@@ -137,7 +147,39 @@ def urls_par_decouverte(args, log) -> Tuple[List[str], List[str]]:
     return res.urls(), res.mots_cles_presse
 
 
-def pages_complementaires(args, elargissement, log) -> list:
+def sources_de_la_bibliotheque(args, log):
+    """Sources choisies dans la bibliothèque de l'utilisateur (--mes-sources), rangées par usage ; None sinon."""
+    if args.mes_sources is None and not args.uniquement_mes_sources:
+        return None
+    from sources.bibliotheque import Bibliotheque, selection
+
+    chemin = args.bibliotheque or Path(args.db).parent / "sources_utilisateur.json"
+    etiquettes = [] if args.mes_sources in (None, "*") else liste_csv(args.mes_sources)
+    biblio = Bibliotheque(chemin)
+    choisies = biblio.lister(etiquettes)
+    sel = selection(choisies)
+    ecartees = len(choisies) - len([s for s in choisies if s.etat != "inaccessible"])
+    log.info("Bibliothèque %s : %s%s", chemin, sel.resume(),
+             f" ({ecartees} source(s) inaccessible(s) écartée(s))" if ecartees else "")
+    if etiquettes and not choisies:
+        log.warning("Bibliothèque : aucune source avec les étiquettes %s (étiquettes connues : %s)",
+                    ", ".join(etiquettes), ", ".join(biblio.etiquettes()) or "aucune")
+    return sel
+
+
+def articles_des_flux(args, sel, log) -> List[str]:
+    """Articles récents des flux RSS de la bibliothèque qui citent un mot-clé : URL ajoutées au crawl."""
+    if not sel or not sel.flux:
+        return []
+    from sources import rss
+    articles, erreurs = rss.chercher(args.mots_cles, maximum=args.max_articles_decouverte,
+                                     registre=[], flux_en_plus=sel.flux)
+    for e in erreurs:
+        log.warning("Flux de la bibliothèque : %s", e)
+    return [a["url"] for a in articles]
+
+
+def pages_complementaires(args, elargissement, log, sel=None) -> list:
     """YouTube et Wikipédia (dossier sources/) : une page Markdown par vidéo et par article, ajoutée à celles
     du crawler. Wikipédia porte sur les concurrents probables proposés par l'IA, sinon sur les mots-clés.
     Trace (avec les pages vues par jour) dans data/complements/."""
@@ -148,7 +190,10 @@ def pages_complementaires(args, elargissement, log) -> list:
     noms = list(getattr(elargissement, "concurrents", None) or []) or args.mots_cles
     res = collecter(args.objectif, args.mots_cles, noms_wikipedia=noms,
                     avec_youtube=not args.sans_youtube, avec_wikipedia=not args.sans_wikipedia,
-                    max_videos=args.max_videos, jours_wikipedia=args.jours_wikipedia, region=args.region or None)
+                    max_videos=args.max_videos, jours_wikipedia=args.jours_wikipedia, region=args.region or None,
+                    liens_youtube=sel.liens_youtube if sel else None,
+                    liens_wikipedia=sel.liens_wikipedia if sel else None,
+                    recherche=not args.uniquement_mes_sources)
     trace = enregistrer(res, Path(args.db).parent / "complements")
     for erreur in res.erreurs:
         log.warning("Sources complémentaires : %s", erreur)
@@ -180,11 +225,16 @@ def main(argv=None) -> int:
 
     urls = (liste_csv(args.urls) if args.urls else []) + (lire_lignes(args.fichier_urls) if args.fichier_urls else [])
     mots_presse: List[str] = []
-    if not urls:
+    sel = sources_de_la_bibliotheque(args, log)
+    if sel:
+        urls = list(dict.fromkeys(urls + sel.urls_crawl + articles_des_flux(args, sel, log)))
+    if not urls and not args.uniquement_mes_sources:
         urls, mots_presse = urls_par_decouverte(args, log)
-        if not urls:
-            log.error("Aucune URL fournie, et la découverte (IA, GDELT, RSS) n'en a trouvé aucune.")
-            return 2
+    if not urls and not (sel and (sel.liens_youtube or sel.liens_wikipedia)):
+        log.error("Aucune URL à collecter : ni URL fournie, ni source de la bibliothèque"
+                  + ("" if args.uniquement_mes_sources else ", ni URL trouvée par la découverte (IA, GDELT, RSS)")
+                  + ".")
+        return 2
     proxies = args.proxies + (lire_lignes(args.fichier_proxies) if args.fichier_proxies else [])
 
     cfg = ScraperConfig(
@@ -236,9 +286,9 @@ def main(argv=None) -> int:
 
         # 2) Crawl furtif + Markdown
         etape("2/5 Crawl des sites")
-        pages = asyncio.run(Crawler(cfg, scoreur).executer(urls))
+        pages = asyncio.run(Crawler(cfg, scoreur).executer(urls)) if urls else []   # vide : YouTube/Wikipédia seuls
         etape("2/5 Recherche sur YouTube et Wikipédia")
-        pages += pages_complementaires(args, elargissement, log)
+        pages += pages_complementaires(args, elargissement, log, sel)
         # 3) Nettoyage, pertinence (BM25) et stockage des pages
         etape("3/5 Calcul de la pertinence et stockage des pages")
         nettoyer_pages(pages)
