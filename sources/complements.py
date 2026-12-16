@@ -1,4 +1,4 @@
-"""Sources complémentaires interrogées par API : YouTube et Wikipédia.
+"""Sources complémentaires interrogées par API : YouTube, Wikipédia et, à la demande, données boursières.
 
 Elles s'ajoutent aux pages collectées par le crawler, avec ou sans URL fournie par l'utilisateur.
 Chaque vidéo et chaque article devient une « page » en Markdown (vers_pages) : le traitement (radar/traitement)
@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import wikipedia, youtube
+from . import finance, wikipedia, youtube
 
 log = logging.getLogger(__name__)
 
@@ -26,11 +26,13 @@ class Complements:
     jours_wikipedia: int = 30
     youtube: youtube.ResultatYouTube | None = None
     wikipedia: wikipedia.ResultatWikipedia | None = None
+    finance: finance.ResultatFinance | None = None
     date: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
     @property
     def erreurs(self) -> list[str]:
-        tout = (self.youtube.erreurs if self.youtube else []) + (self.wikipedia.erreurs if self.wikipedia else [])
+        tout = ((self.youtube.erreurs if self.youtube else []) + (self.wikipedia.erreurs if self.wikipedia else [])
+                + (self.finance.erreurs if self.finance else []))
         return list(dict.fromkeys(tout))
 
     def resume(self) -> str:
@@ -38,7 +40,8 @@ class Complements:
         c = sum(len(x["commentaires"]) for x in self.youtube.videos) if self.youtube else 0
         a = len(self.wikipedia.articles) if self.wikipedia else 0
         q = f", {self.youtube.unites} unité(s) de quota YouTube" if self.youtube else ""
-        return f"{v} vidéo(s), {c} commentaire(s), {a} article(s) Wikipédia{q}, {len(self.erreurs)} erreur(s)"
+        f = f", {len(self.finance.entreprises)} entreprise(s) cotée(s)" if self.finance else ""
+        return f"{v} vidéo(s), {c} commentaire(s), {a} article(s) Wikipédia{f}{q}, {len(self.erreurs)} erreur(s)"
 
 
 def _fusionner_youtube(a: youtube.ResultatYouTube | None, b: youtube.ResultatYouTube) -> youtube.ResultatYouTube:
@@ -67,13 +70,17 @@ def collecter(objectif: str = "", mots_cles: list[str] | None = None, noms_wikip
               avec_youtube: bool = True, avec_wikipedia: bool = True, langues: tuple[str, ...] = ("fr", "en"),
               max_videos: int | None = None, jours_wikipedia: int = 30, region: str | None = None,
               liens_youtube: list[str] | None = None, liens_wikipedia: list[str] | None = None,
-              recherche: bool = True, client_youtube=None, client_wikipedia=None) -> Complements:
+              recherche: bool = True, avec_finance: bool = False, noms_finance: list[str] | None = None,
+              symboles_finance: list[str] | None = None, client_youtube=None, client_wikipedia=None,
+              client_finance=None, client_alpha_vantage=None) -> Complements:
     """YouTube (mots-clés ou objectif) et Wikipédia (noms donnés, sinon les mots-clés).
 
     noms_wikipedia : de préférence les concurrents cités (marques, enseignes) ; ce sont eux dont on veut
     comparer l'article et l'intérêt du public.
     liens_youtube, liens_wikipedia : chaînes, vidéos et articles de la bibliothèque de l'utilisateur, lus en plus.
     recherche=False : pas de recherche par mot-clé, seulement ces liens (« uniquement mes sources »).
+    avec_finance : données boursières, seulement à la demande ; noms_finance (sinon noms_wikipedia) et
+    symboles_finance désignent les entreprises.
     """
     mots_cles = [m.strip() for m in (mots_cles or []) if m and m.strip()]
     noms = [n.strip() for n in (noms_wikipedia or mots_cles) if n and n.strip()]
@@ -91,6 +98,9 @@ def collecter(objectif: str = "", mots_cles: list[str] | None = None, noms_wikip
         if recherche:
             res.wikipedia = _fusionner_wikipedia(res.wikipedia, wikipedia.chercher(
                 noms, langues, jours=jours_wikipedia, client=client_wikipedia))
+    if avec_finance:
+        res.finance = finance.chercher(noms_finance if noms_finance is not None else noms, symboles_finance,
+                                       client=client_finance, client_av=client_alpha_vantage)
     log.info("complements : %s", res.resume())
     return res
 
@@ -138,6 +148,10 @@ def vers_pages(res: Complements, maintenant: datetime | None = None) -> list:
     for a in (res.wikipedia.articles if res.wikipedia else []):
         pages.append(page(a["url"], f"{a['langue']}.wikipedia.org", a["titre"],
                           markdown_article(a, res.jours_wikipedia), "api-wikipedia"))
+    for e in (res.finance.entreprises if res.finance else []):
+        domaine = "casablanca-bourse.com" if e["source"] == "bourse_casablanca" else "alphavantage.co"
+        pages.append(page(e["url"], domaine, f"{e['nom_officiel']} ({e['symbole']})",
+                          finance.markdown_entreprise(e), "api-finance"))
     return pages
 
 
@@ -153,6 +167,15 @@ def series(res: Complements) -> list[dict]:
             if v.get(ind) is not None:
                 lignes.append({"source": "youtube", "nom": v["titre"], "langue": v["langue_recherche"],
                                "indicateur": ind, "date": (v.get("date_publication") or "")[:10], "valeur": v[ind]})
+    for e in (res.finance.entreprises if res.finance else []):
+        for jour, cloture in sorted(e["historique"].items()):
+            lignes.append({"source": e["source"], "nom": e["nom"], "langue": None,
+                           "indicateur": "cours_cloture", "date": jour, "valeur": cloture})
+        jour = e.get("date") or res.date[:10]
+        for ind in ("cours", "variation_pct", "capitalisation"):
+            if e.get(ind) is not None and not (ind == "cours" and e["historique"]):
+                lignes.append({"source": e["source"], "nom": e["nom"], "langue": None,
+                               "indicateur": ind, "date": jour, "valeur": e[ind]})
     return lignes
 
 

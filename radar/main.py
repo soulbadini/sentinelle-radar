@@ -75,6 +75,13 @@ def construire_parser() -> argparse.ArgumentParser:
     g.add_argument("--max-videos", type=int, default=10, help="Nb max de vidéos YouTube par langue")
     g.add_argument("--jours-wikipedia", type=int, default=30, help="Période des pages vues Wikipédia (jours)")
     g.add_argument("--region", default="", help="Code pays à 2 lettres (ex. MA) : YouTube privilégie ce pays")
+    g.add_argument("--finance", action="store_true",
+                   help="Ajouter les données boursières des concurrents cotés (sur demande ; Casablanca sans clé, "
+                        "autres places avec ALPHAVANTAGE_API_KEY)")
+    g.add_argument("--finance-noms", type=liste_csv, default=None,
+                   help="Avec --finance : entreprises à chercher (sinon les concurrents proposés par l'IA)")
+    g.add_argument("--finance-symboles", type=liste_csv, default=[],
+                   help="Avec --finance : symboles connus (ex. JMIA,TSLA ; IAM.CS pour Casablanca)")
     g.add_argument("--ia-sur-api", action="store_true",
                    help="Envoyer aussi les vidéos et articles Wikipédia à l'extraction des lignes du tableau")
 
@@ -183,7 +190,7 @@ def pages_complementaires(args, elargissement, log, sel=None) -> list:
     """YouTube et Wikipédia (dossier sources/) : une page Markdown par vidéo et par article, ajoutée à celles
     du crawler. Wikipédia porte sur les concurrents probables proposés par l'IA, sinon sur les mots-clés.
     Trace (avec les pages vues par jour) dans data/complements/."""
-    if args.sans_youtube and args.sans_wikipedia:
+    if args.sans_youtube and args.sans_wikipedia and not (args.finance or args.finance_symboles):
         return []
     from sources.complements import collecter, enregistrer, vers_pages
 
@@ -193,7 +200,9 @@ def pages_complementaires(args, elargissement, log, sel=None) -> list:
                     max_videos=args.max_videos, jours_wikipedia=args.jours_wikipedia, region=args.region or None,
                     liens_youtube=sel.liens_youtube if sel else None,
                     liens_wikipedia=sel.liens_wikipedia if sel else None,
-                    recherche=not args.uniquement_mes_sources)
+                    recherche=not args.uniquement_mes_sources,
+                    avec_finance=bool(args.finance or args.finance_symboles or args.finance_noms),
+                    noms_finance=args.finance_noms, symboles_finance=args.finance_symboles)
     trace = enregistrer(res, Path(args.db).parent / "complements")
     for erreur in res.erreurs:
         log.warning("Sources complémentaires : %s", erreur)
@@ -287,7 +296,7 @@ def main(argv=None) -> int:
         # 2) Crawl furtif + Markdown
         etape("2/5 Crawl des sites")
         pages = asyncio.run(Crawler(cfg, scoreur).executer(urls)) if urls else []   # vide : YouTube/Wikipédia seuls
-        etape("2/5 Recherche sur YouTube et Wikipédia")
+        etape("2/5 Recherche sur YouTube, Wikipédia et données boursières demandées")
         pages += pages_complementaires(args, elargissement, log, sel)
         # 3) Nettoyage, pertinence (BM25) et stockage des pages
         etape("3/5 Calcul de la pertinence et stockage des pages")
