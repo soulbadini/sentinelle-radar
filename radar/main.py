@@ -73,7 +73,10 @@ def construire_parser() -> argparse.ArgumentParser:
     g.add_argument("--sans-youtube", action="store_true", help="Ne pas chercher de vidéos YouTube")
     g.add_argument("--sans-wikipedia", action="store_true", help="Ne pas chercher d'articles Wikipédia")
     g.add_argument("--max-videos", type=int, default=10, help="Nb max de vidéos YouTube par langue")
-    g.add_argument("--jours-wikipedia", type=int, default=30, help="Période des pages vues Wikipédia (jours)")
+    g.add_argument("--jours-youtube", type=int, default=None,
+                   help="Vidéos publiées pendant les N derniers jours (défaut : période de la consigne, sinon 365)")
+    g.add_argument("--jours-wikipedia", type=int, default=None,
+                   help="Période des pages vues Wikipédia en jours (défaut : période de la consigne, sinon 30)")
     g.add_argument("--region", default="", help="Code pays à 2 lettres (ex. MA) : YouTube privilégie ce pays")
     g.add_argument("--finance", action="store_true",
                    help="Ajouter les données boursières des concurrents cotés (sur demande ; Casablanca sans clé, "
@@ -82,6 +85,9 @@ def construire_parser() -> argparse.ArgumentParser:
                    help="Avec --finance : entreprises à chercher (sinon les concurrents proposés par l'IA)")
     g.add_argument("--finance-symboles", type=liste_csv, default=[],
                    help="Avec --finance : symboles connus (ex. JMIA,TSLA ; IAM.CS pour Casablanca)")
+    g.add_argument("--ignorer-consigne", action="store_true",
+                   help="Ne pas déduire les options de l'objectif (sources demandées ou refusées, pays, période) : "
+                        "seules les options passées comptent")
     g.add_argument("--ia-sur-api", action="store_true",
                    help="Envoyer aussi les vidéos et articles Wikipédia à l'extraction des lignes du tableau")
 
@@ -186,6 +192,51 @@ def articles_des_flux(args, sel, log) -> List[str]:
     return [a["url"] for a in articles]
 
 
+def appliquer_consigne(args, log) -> None:
+    """L'utilisateur peut tout demander dans son objectif (sources.consigne) : « avec les cours de bourse »,
+    « sans vidéos », « au Maroc », « sur les 30 derniers jours », « uniquement mes sources »…
+    Les options passées explicitement (cases de l'interface) restent prioritaires ; la consigne complète le reste.
+    Les choix retenus sont affichés dans le journal et sur une ligne CONSIGNE| lue par l'interface."""
+    from sources.consigne import Intentions, analyser
+
+    i = Intentions() if args.ignorer_consigne else analyser(args.objectif)
+    retenus, ecartes = [], []
+
+    if i.finance and not (args.finance or args.finance_noms or args.finance_symboles):
+        args.finance = True
+        retenus.append("données boursières")
+    elif i.finance is False and (args.finance or args.finance_noms or args.finance_symboles):
+        ecartes.append("la consigne refuse les données boursières, mais l'option --finance est passée")
+    for nom, cle, option in (("YouTube", "youtube", "sans_youtube"), ("Wikipédia", "wikipedia", "sans_wikipedia")):
+        voulu = getattr(i, cle)
+        if voulu is False and not getattr(args, option):
+            setattr(args, option, True)
+            retenus.append(f"sans {nom}")
+        elif voulu and getattr(args, option):
+            ecartes.append(f"la consigne demande {nom}, mais l'option --{option.replace('_', '-')} est passée")
+    if i.mes_sources and args.mes_sources is None:
+        args.mes_sources = "*"
+        retenus.append("mes sources")
+    if i.uniquement_mes_sources and not args.uniquement_mes_sources:
+        args.uniquement_mes_sources = True
+        retenus.append("uniquement mes sources")
+    if i.region and not args.region:
+        args.region = i.region
+        retenus.append(f"région {i.region}")
+    if i.jours and (args.jours_youtube is None or args.jours_wikipedia is None):
+        args.jours_youtube = args.jours_youtube or i.jours
+        args.jours_wikipedia = args.jours_wikipedia or i.jours
+        retenus.append(f"période {i.jours} jours")
+    args.jours_youtube = args.jours_youtube or 365
+    args.jours_wikipedia = args.jours_wikipedia or 30
+
+    if retenus:
+        log.info("D'après la consigne : %s (%s)", ", ".join(retenus), " ; ".join(i.indices))
+    for e in ecartes:
+        log.warning("Consigne : %s (l'option l'emporte)", e)
+    print(f"CONSIGNE|{', '.join(retenus) or 'aucune option déduite'}", flush=True)    # lu par l'interface
+
+
 def pages_complementaires(args, elargissement, log, sel=None) -> list:
     """YouTube et Wikipédia (dossier sources/) : une page Markdown par vidéo et par article, ajoutée à celles
     du crawler. Wikipédia porte sur les concurrents probables proposés par l'IA, sinon sur les mots-clés.
@@ -197,7 +248,8 @@ def pages_complementaires(args, elargissement, log, sel=None) -> list:
     noms = list(getattr(elargissement, "concurrents", None) or []) or args.mots_cles
     res = collecter(args.objectif, args.mots_cles, noms_wikipedia=noms,
                     avec_youtube=not args.sans_youtube, avec_wikipedia=not args.sans_wikipedia,
-                    max_videos=args.max_videos, jours_wikipedia=args.jours_wikipedia, region=args.region or None,
+                    max_videos=args.max_videos, jours_wikipedia=args.jours_wikipedia or 30,
+                    jours_youtube=args.jours_youtube or 365, region=args.region or None,
                     liens_youtube=sel.liens_youtube if sel else None,
                     liens_wikipedia=sel.liens_wikipedia if sel else None,
                     recherche=not args.uniquement_mes_sources,
@@ -231,6 +283,7 @@ def main(argv=None) -> int:
     for bruyant in ("asyncio", "urllib3", "matplotlib", "PIL"):
         logging.getLogger(bruyant).setLevel(logging.WARNING)
     log = logging.getLogger("main")
+    appliquer_consigne(args, log)
 
     urls = (liste_csv(args.urls) if args.urls else []) + (lire_lignes(args.fichier_urls) if args.fichier_urls else [])
     mots_presse: List[str] = []
