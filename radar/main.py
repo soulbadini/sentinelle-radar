@@ -237,13 +237,14 @@ def appliquer_consigne(args, log) -> None:
     print(f"CONSIGNE|{', '.join(retenus) or 'aucune option déduite'}", flush=True)    # lu par l'interface
 
 
-def pages_complementaires(args, elargissement, log, sel=None) -> list:
+def pages_complementaires(args, elargissement, log, sel=None, db=None, session_id=None) -> list:
     """YouTube et Wikipédia (dossier sources/) : une page Markdown par vidéo et par article, ajoutée à celles
     du crawler. Wikipédia porte sur les concurrents probables proposés par l'IA, sinon sur les mots-clés.
-    Trace (avec les pages vues par jour) dans data/complements/."""
+    Trace (avec les pages vues par jour) dans data/complements/ ; séries datées dans la table series_indicateurs
+    (tableaux de bord à la demande)."""
     if args.sans_youtube and args.sans_wikipedia and not (args.finance or args.finance_symboles):
         return []
-    from sources.complements import collecter, enregistrer, vers_pages
+    from sources.complements import collecter, enregistrer, enregistrer_series, vers_pages
 
     noms = list(getattr(elargissement, "concurrents", None) or []) or args.mots_cles
     res = collecter(args.objectif, args.mots_cles, noms_wikipedia=noms,
@@ -259,6 +260,11 @@ def pages_complementaires(args, elargissement, log, sel=None) -> list:
     for erreur in res.erreurs:
         log.warning("Sources complémentaires : %s", erreur)
     log.info("Sources complémentaires : %s (trace : %s)", res.resume(), trace)
+    if db is not None and session_id is not None:      # séries datées pour les tableaux de bord à la demande
+        try:
+            log.info("Séries enregistrées : %d ligne(s)", enregistrer_series(db.con, session_id, res))
+        except Exception as exc:
+            log.warning("Séries non enregistrées : %s", exc)
     return vers_pages(res)
 
 
@@ -350,7 +356,7 @@ def main(argv=None) -> int:
         etape("2/5 Crawl des sites")
         pages = asyncio.run(Crawler(cfg, scoreur).executer(urls)) if urls else []   # vide : YouTube/Wikipédia seuls
         etape("2/5 Recherche sur YouTube, Wikipédia et données boursières demandées")
-        pages += pages_complementaires(args, elargissement, log, sel)
+        pages += pages_complementaires(args, elargissement, log, sel, db, session_id)
         # 3) Nettoyage, pertinence (BM25) et stockage des pages
         etape("3/5 Calcul de la pertinence et stockage des pages")
         nettoyer_pages(pages)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import finance, wikipedia, youtube
@@ -180,6 +180,29 @@ def series(res: Complements) -> list[dict]:
                 lignes.append({"source": e["source"], "nom": e["nom"], "langue": None,
                                "indicateur": ind, "date": jour, "valeur": e[ind]})
     return lignes
+
+
+SQL_SERIES = """CREATE TABLE IF NOT EXISTS series_indicateurs (
+    session_id BIGINT, source VARCHAR, nom VARCHAR, langue VARCHAR, indicateur VARCHAR, date DATE, valeur DOUBLE)"""
+
+
+def enregistrer_series(con, session_id: int, res: Complements) -> int:
+    """Range series(res) dans la table series_indicateurs (DuckDB) : courbes des tableaux de bord à la demande
+    (pages vues, cours de bourse…). Les lignes de la session sont remplacées. Retourne le nombre de lignes."""
+    def jour(texte):
+        try:
+            return date.fromisoformat(str(texte)[:10])
+        except ValueError:
+            return None
+
+    lignes = [[session_id, s["source"], s["nom"], s.get("langue"), s["indicateur"], jour(s.get("date")),
+               float(s["valeur"]) if isinstance(s.get("valeur"), (int, float)) else None]
+              for s in series(res)]
+    con.execute(SQL_SERIES)
+    con.execute("DELETE FROM series_indicateurs WHERE session_id = ?", [session_id])
+    if lignes:
+        con.executemany("INSERT INTO series_indicateurs VALUES (?, ?, ?, ?, ?, ?, ?)", lignes)
+    return len(lignes)
 
 
 def enregistrer(res: Complements, dossier: str | Path = "data/complements") -> Path:
