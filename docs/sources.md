@@ -157,6 +157,37 @@ python -m radar.main --objectif "..." --mots-cles "..." --finance               
 python -m radar.main --objectif "..." --mots-cles "..." --finance-noms "Jumia,Label'Vie" --finance-symboles TSLA
 ```
 
+## Options demandées dans la consigne (`sources/consigne.py`)
+
+L'utilisateur peut tout demander dans son objectif, sans cocher de case. `radar.main` lit la consigne au
+démarrage et complète les options :
+
+| Dans la consigne | Option déduite |
+|---|---|
+| « cours de bourse », « capitalisation », « cotation », « stock price »… | `--finance` (concurrents proposés par l'IA) |
+| « sans vidéos », « pas de YouTube », « ni Wikipédia »… | `--sans-youtube`, `--sans-wikipedia` |
+| « avec les vidéos YouTube », « les pages vues Wikipédia » | YouTube ou Wikipédia gardés |
+| « avec mes sources », « uniquement mes sources » | `--mes-sources`, `--uniquement-mes-sources` |
+| « au Maroc », « en Côte d'Ivoire », « in France »… | `--region MA` (premier pays cité) |
+| « les 30 derniers jours », « depuis 6 mois », « cette année », « last 2 weeks »… | `--jours-youtube` et `--jours-wikipedia` |
+
+Règles :
+- un refus l'emporte sur une simple mention (« sans vidéos » désactive YouTube même si « YouTube » revient plus loin) ;
+  « sans oublier la bourse » ou « pas seulement » ne sont pas des refus ;
+- les options passées explicitement (cases de l'interface, ligne de commande) **restent prioritaires** : la consigne
+  complète ce qui n'a pas été précisé, et un désaccord est signalé dans le journal (« l'option l'emporte ») ;
+- `--ignorer-consigne` désactive la lecture de la consigne ;
+- détection par mots (français et anglais), sans appel à l'IA : gratuite, instantanée et testée
+  (`tests/test_sources_consigne.py`). « actions » seul n'active pas la bourse (« plan d'actions ») ;
+- les choix retenus sont écrits dans le journal et sur une ligne `CONSIGNE|…` de la sortie, lue par l'interface.
+
+Pour voir ce qui serait déduit, sans lancer de collecte :
+
+```powershell
+python -m sources.consigne "Les avis sur Jumia au Maroc, sans YouTube, sur les 3 derniers mois"
+# YouTube non, région MA, période 90 jours
+```
+
 ## À faire dans les autres parties
 
 **Nada (interface, `app/app.py`)**
@@ -202,6 +233,15 @@ python -m radar.main --objectif "..." --mots-cles "..." --finance-noms "Jumia,La
 
 **Suite données boursières**
 - **Nada** : une case « Données boursières des concurrents » dans « Nouvelle étude » (`--finance`), avec un champ
-  facultatif pour les entreprises (`--finance-noms`).
+  facultatif pour les entreprises (`--finance-noms`). La case n'est pas obligatoire : la consigne seule suffit
+  (« avec les cours de bourse ») ; la case sert à le faire sans l'écrire.
+
+**Suite options dans la consigne**
+- **Nada** :
+  - ne passer une option que si l'utilisateur a **changé** la case (par exemple `--sans-youtube` seulement s'il a
+    décoché YouTube) ; sinon la consigne décide. Les options passées l'emportent toujours sur la consigne ;
+  - à l'étape « Lancement », afficher ce que la consigne demande avant la collecte :
+    `from sources.consigne import analyser` puis `analyser(objectif).resume()` ;
+  - pendant la collecte, la ligne `CONSIGNE|…` donne les options retenues (à afficher comme `ETAPE|`).
 - **Doua / Abdellah** : les séries `cours_cloture`, `variation_pct` et `capitalisation` de `series(res)` vont dans
   la table d'indicateurs PostgreSQL, pour un graphique Superset « cours des concurrents ».

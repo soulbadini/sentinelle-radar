@@ -68,7 +68,8 @@ def _fusionner_wikipedia(a: wikipedia.ResultatWikipedia | None,
 
 def collecter(objectif: str = "", mots_cles: list[str] | None = None, noms_wikipedia: list[str] | None = None,
               avec_youtube: bool = True, avec_wikipedia: bool = True, langues: tuple[str, ...] = ("fr", "en"),
-              max_videos: int | None = None, jours_wikipedia: int = 30, region: str | None = None,
+              max_videos: int | None = None, jours_wikipedia: int = 30, jours_youtube: int = 365,
+              region: str | None = None,
               liens_youtube: list[str] | None = None, liens_wikipedia: list[str] | None = None,
               recherche: bool = True, avec_finance: bool = False, noms_finance: list[str] | None = None,
               symboles_finance: list[str] | None = None, client_youtube=None, client_wikipedia=None,
@@ -81,6 +82,7 @@ def collecter(objectif: str = "", mots_cles: list[str] | None = None, noms_wikip
     recherche=False : pas de recherche par mot-clé, seulement ces liens (« uniquement mes sources »).
     avec_finance : données boursières, seulement à la demande ; noms_finance (sinon noms_wikipedia) et
     symboles_finance désignent les entreprises.
+    jours_youtube : vidéos publiées pendant cette période (recherche par mot-clé seulement).
     """
     mots_cles = [m.strip() for m in (mots_cles or []) if m and m.strip()]
     noms = [n.strip() for n in (noms_wikipedia or mots_cles) if n and n.strip()]
@@ -91,7 +93,8 @@ def collecter(objectif: str = "", mots_cles: list[str] | None = None, noms_wikip
             res.youtube = youtube.depuis_liens(liens_youtube, max_videos=max_videos, client=client_youtube)
         if recherche:
             res.youtube = _fusionner_youtube(res.youtube, youtube.chercher(
-                mots_cles, res.objectif, langues, max_videos=max_videos, region=region, client=client_youtube))
+                mots_cles, res.objectif, langues, max_videos=max_videos, periode_jours=jours_youtube,
+                region=region, client=client_youtube))
     if avec_wikipedia:
         if liens_wikipedia:
             res.wikipedia = wikipedia.depuis_liens(liens_wikipedia, jours=jours_wikipedia, client=client_wikipedia)

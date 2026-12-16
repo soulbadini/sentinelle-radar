@@ -200,10 +200,13 @@ def test_collecter_sans_noms_utilise_les_mots_cles(monkeypatch):
 
 
 def test_pipeline_options_et_desactivation():
-    from radar.main import construire_parser, pages_complementaires
+    import logging
+    from radar.main import appliquer_consigne, construire_parser, pages_complementaires
     args = construire_parser().parse_args(["--objectif", "o", "--mots-cles", "a",
                                            "--sans-youtube", "--sans-wikipedia"])
-    assert args.max_videos == 10 and args.jours_wikipedia == 30
+    assert args.max_videos == 10 and args.jours_wikipedia is None and args.jours_youtube is None
+    appliquer_consigne(args, logging.getLogger("test"))
+    assert (args.jours_wikipedia, args.jours_youtube) == (30, 365)       # défauts si la consigne n'en dit rien
     assert pages_complementaires(args, None, None) == []
 
 
