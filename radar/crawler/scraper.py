@@ -44,6 +44,7 @@ from radar.config import (
     ScraperConfig,
 )
 from radar.crawler.extractor import domaine_de, est_lien_interne, html_vers_markdown, normaliser_url
+from radar.traitement.nettoyage import masquer_contacts
 from radar.traitement.relevance import ScoreurPertinence
 
 log = logging.getLogger(__name__)
@@ -355,12 +356,13 @@ class Crawler:
                     date_scraping=datetime.now(), statut_http=res.statut,
                     moteur=nav.nom_moteur, bloque=res.bloque, erreur=res.erreur,
                 )
-                page.html_brut = (res.html or "")[:HTML_BRUT_MAX]     # gardé aussi si bloqué : diagnostic
+                # Copies brutes pour HDFS, e-mails et téléphones masqués (mêmes règles que le traitement).
+                page.html_brut = masquer_contacts((res.html or "")[:HTML_BRUT_MAX])   # aussi si bloqué : diagnostic
 
                 if res.html and not res.bloque:
                     titre, markdown, liens = html_vers_markdown(res.html, res.url_finale or url)
                     page.titre, page.contenu_markdown = titre, markdown
-                    page.markdown_brut = markdown     # copie : le nettoyage modifie contenu_markdown
+                    page.markdown_brut = masquer_contacts(markdown)   # copie : le nettoyage modifie contenu_markdown
                     empreinte = hash(markdown)
                     if markdown and empreinte in hashes:
                         log.info("Contenu dupliqué ignoré : %s", url)

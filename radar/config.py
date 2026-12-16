@@ -141,7 +141,7 @@ class PageScrapee:
     moteur: str = ""
     bloque: bool = False                 # challenge anti-bot non franchi
     erreur: Optional[str] = None
-    # --- copies brutes, prises avant tout nettoyage (pour HDFS) ---
+    # --- copies brutes, prises avant tout nettoyage (pour HDFS), e-mails et téléphones masqués ---
     html_brut: str = ""                  # HTML tel que le navigateur l'a affiché (HTML_BRUT_MAX au plus)
     markdown_brut: str = ""              # Markdown avant le nettoyage de radar/traitement
     # --- enrichissements (relevance.py) ---
