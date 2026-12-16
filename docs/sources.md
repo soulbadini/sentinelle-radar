@@ -88,6 +88,39 @@ python -m sources --complements --mots-cles "pc portable,laptop" --noms "Jumia,E
 # Dans le pipeline : automatique ; options --sans-youtube, --sans-wikipedia, --max-videos, --jours-wikipedia, --region
 ```
 
+## Bibliothèque de sources de l'utilisateur (`sources/bibliotheque.py`)
+
+L'utilisateur définit lui-même ses sources (écran « Ajouter vos sources » de la maquette). Elles sont gardées
+dans `data/sources_utilisateur.json` et réutilisables d'une étude à l'autre.
+
+| Réglage | Détail |
+|---|---|
+| Type | Reconnu d'après l'adresse : site, flux RSS (`/feed`, `.rss`, `.xml`…), chaîne YouTube (`/@nom`, `/channel/UC…`), vidéo YouTube, PDF, article Wikipédia. Modifiable (`--type`). |
+| Test d'accès | Chaque lien est ouvert une fois à l'ajout : site et PDF (réponse), flux (robots.txt, flux lisible et non vide). YouTube est vérifié à la collecte (clé). Une source « inaccessible » est gardée mais pas collectée ; `tester` la reteste. |
+| Pages à suivre | `site` (tout le site), `page` (cette page seulement) ou `motif` (pages dont l'adresse contient le motif). |
+| Étiquettes | « presse », « informatique »… pour ajouter d'un coup un groupe de sources à une étude. |
+
+```powershell
+python -m sources.bibliotheque ajouter https://www.ultrapc.ma/ordinateurs-portables --etiquettes informatique --perimetre motif --motif /ordinateurs-portables
+python -m sources.bibliotheque ajouter https://www.hespress.com/economie/feed https://www.youtube.com/@ChaineTechMaroc --etiquettes presse
+python -m sources.bibliotheque ajouter --depuis mes_liens.csv --etiquettes concurrents     # un lien par ligne
+python -m sources.bibliotheque lister --etiquettes presse
+python -m sources.bibliotheque tester
+python -m sources.bibliotheque retirer https://www.hespress.com/economie/feed
+```
+
+Dans le pipeline :
+
+| Option de `radar.main` | Effet |
+|---|---|
+| `--mes-sources` | Ajoute toutes les sources de la bibliothèque. |
+| `--mes-sources presse,informatique` | Ajoute les sources de ces étiquettes. |
+| `--uniquement-mes-sources` | Seulement les URL fournies et la bibliothèque : ni sites proposés par l'IA, ni presse automatique, ni recherche YouTube ou Wikipédia par mot-clé. |
+
+Sites et PDF deviennent des URL de départ du crawler ; les flux RSS fournissent leurs articles récents qui citent
+un mot-clé ; les chaînes et vidéos YouTube sont lues sans recherche (2 unités de quota par chaîne au lieu de 100) ;
+les articles Wikipédia donnent leur introduction et leurs pages vues.
+
 ## À faire dans les autres parties
 
 **Nada (interface, `app/app.py`)**
@@ -119,3 +152,14 @@ python -m sources --complements --mots-cles "pc portable,laptop" --noms "Jumia,E
   une table PostgreSQL d'indicateurs pour Superset.
 - **Abdellah** : les pages `api-youtube` et `api-wikipedia` servent surtout à la part de voix, au sentiment
   (commentaires) et à l'intérêt du public (pages vues).
+
+**Suite bibliothèque de sources**
+- **Nada** : l'écran « Ajouter vos sources » appelle `Bibliotheque(...).ajouter(liens, etiquettes, perimetre, motif)`,
+  puis `enregistrer()` ; la liste vient de `lister()` et les étiquettes de `etiquettes()`. Dans « Nouvelle étude »,
+  « Choisir dans mes sources » correspond à `--mes-sources <étiquettes>` et la case « Utiliser uniquement mes
+  sources » à `--uniquement-mes-sources`.
+- **Youssef** : le périmètre de chaque site (`page`, `site` ou `motif`) est dans `selection(...).perimetres`
+  (url → périmètre et motif). Le crawler applique aujourd'hui une profondeur unique : il faudrait limiter, par
+  URL de départ, la profondeur à 0 pour `page` et ne suivre que les liens qui contiennent le motif pour `motif`.
+- **Doua** : la bibliothèque est un fichier JSON ; elle peut passer dans une table PostgreSQL `sources_utilisateur`
+  (mêmes champs) si l'interface doit la partager entre plusieurs postes.

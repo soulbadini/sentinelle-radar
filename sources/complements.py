@@ -30,7 +30,8 @@ class Complements:
 
     @property
     def erreurs(self) -> list[str]:
-        return (self.youtube.erreurs if self.youtube else []) + (self.wikipedia.erreurs if self.wikipedia else [])
+        tout = (self.youtube.erreurs if self.youtube else []) + (self.wikipedia.erreurs if self.wikipedia else [])
+        return list(dict.fromkeys(tout))
 
     def resume(self) -> str:
         v = len(self.youtube.videos) if self.youtube else 0
@@ -40,24 +41,56 @@ class Complements:
         return f"{v} vidéo(s), {c} commentaire(s), {a} article(s) Wikipédia{q}, {len(self.erreurs)} erreur(s)"
 
 
+def _fusionner_youtube(a: youtube.ResultatYouTube | None, b: youtube.ResultatYouTube) -> youtube.ResultatYouTube:
+    if a is None:
+        return b
+    deja = {v["video_id"] for v in a.videos}
+    a.videos += [v for v in b.videos if v["video_id"] not in deja]
+    a.erreurs += b.erreurs
+    a.appels += b.appels
+    a.unites += b.unites
+    return a
+
+
+def _fusionner_wikipedia(a: wikipedia.ResultatWikipedia | None,
+                         b: wikipedia.ResultatWikipedia) -> wikipedia.ResultatWikipedia:
+    if a is None:
+        return b
+    deja = {x["url"] for x in a.articles}
+    a.articles += [x for x in b.articles if x["url"] not in deja]
+    a.erreurs += b.erreurs
+    a.appels += b.appels
+    return a
+
+
 def collecter(objectif: str = "", mots_cles: list[str] | None = None, noms_wikipedia: list[str] | None = None,
               avec_youtube: bool = True, avec_wikipedia: bool = True, langues: tuple[str, ...] = ("fr", "en"),
               max_videos: int | None = None, jours_wikipedia: int = 30, region: str | None = None,
-              client_youtube=None, client_wikipedia=None) -> Complements:
+              liens_youtube: list[str] | None = None, liens_wikipedia: list[str] | None = None,
+              recherche: bool = True, client_youtube=None, client_wikipedia=None) -> Complements:
     """YouTube (mots-clés ou objectif) et Wikipédia (noms donnés, sinon les mots-clés).
 
     noms_wikipedia : de préférence les concurrents cités (marques, enseignes) ; ce sont eux dont on veut
     comparer l'article et l'intérêt du public.
+    liens_youtube, liens_wikipedia : chaînes, vidéos et articles de la bibliothèque de l'utilisateur, lus en plus.
+    recherche=False : pas de recherche par mot-clé, seulement ces liens (« uniquement mes sources »).
     """
     mots_cles = [m.strip() for m in (mots_cles or []) if m and m.strip()]
     noms = [n.strip() for n in (noms_wikipedia or mots_cles) if n and n.strip()]
     res = Complements(objectif=(objectif or "").strip(), mots_cles=mots_cles, noms_wikipedia=noms,
                       jours_wikipedia=jours_wikipedia)
     if avec_youtube:
-        res.youtube = youtube.chercher(mots_cles, res.objectif, langues, max_videos=max_videos, region=region,
-                                       client=client_youtube)
+        if liens_youtube:
+            res.youtube = youtube.depuis_liens(liens_youtube, max_videos=max_videos, client=client_youtube)
+        if recherche:
+            res.youtube = _fusionner_youtube(res.youtube, youtube.chercher(
+                mots_cles, res.objectif, langues, max_videos=max_videos, region=region, client=client_youtube))
     if avec_wikipedia:
-        res.wikipedia = wikipedia.chercher(noms, langues, jours=jours_wikipedia, client=client_wikipedia)
+        if liens_wikipedia:
+            res.wikipedia = wikipedia.depuis_liens(liens_wikipedia, jours=jours_wikipedia, client=client_wikipedia)
+        if recherche:
+            res.wikipedia = _fusionner_wikipedia(res.wikipedia, wikipedia.chercher(
+                noms, langues, jours=jours_wikipedia, client=client_wikipedia))
     log.info("complements : %s", res.resume())
     return res
 

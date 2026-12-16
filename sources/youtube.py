@@ -28,7 +28,7 @@ from .http import ClientPoli, SourceIndisponible
 log = logging.getLogger(__name__)
 
 API = "https://www.googleapis.com/youtube/v3"
-COUT = {"search": 100, "videos": 1, "commentThreads": 1}
+COUT = {"search": 100, "videos": 1, "commentThreads": 1, "channels": 1, "playlistItems": 1}
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # 06 12 34 56 78, 0612345678, +212 6 12 34 56 78, 0033 1 23 45 67 89 ; pas les dates ni les prix
@@ -90,6 +90,65 @@ class _Appelant:
             raise SourceIndisponible(f"réponse YouTube illisible ({ressource})") from None
 
 
+def _nouvelle_video(vid: str, sn: dict, langue: str | None) -> dict:
+    return {
+        "source": "youtube", "video_id": vid, "url": f"https://www.youtube.com/watch?v={vid}",
+        "titre": html.unescape(sn.get("title", "")).strip(),
+        "description": masquer(html.unescape(sn.get("description", "")).strip()),
+        "chaine": sn.get("channelTitle", ""),         # chaîne publique, pas un particulier
+        "date_publication": sn.get("publishedAt"),
+        "langue_recherche": langue,
+        "vues": None, "likes": None, "nb_commentaires": None,
+        "commentaires": [],
+    }
+
+
+def _completer(appeler, videos: dict[str, dict], ids: list[str], nb_comm: int, res: "ResultatYouTube",
+               contexte: str) -> None:
+    """Statistiques (1 unité pour 50 vidéos) puis commentaires (1 unité par vidéo) des vidéos ids."""
+    for i in range(0, len(ids), 50):
+        try:
+            stats = appeler("videos", part="statistics", id=",".join(ids[i:i + 50]))
+        except SourceIndisponible as e:
+            res.erreurs.append(f"YouTube / {contexte} / statistiques : {e}")
+            continue
+        for it in stats.get("items") or []:
+            st, v = it.get("statistics") or {}, videos.get(it.get("id"))
+            if v:
+                v.update(vues=int(st.get("viewCount", 0) or 0), likes=int(st.get("likeCount", 0) or 0),
+                         nb_commentaires=int(st.get("commentCount", 0) or 0))
+    for vid in ids:
+        v = videos[vid]
+        if nb_comm == 0 or v["nb_commentaires"] == 0:
+            continue
+        try:
+            fils = appeler("commentThreads", part="snippet", videoId=vid, maxResults=nb_comm,
+                           order="relevance", textFormat="plainText")
+        except SourceIndisponible as e:      # commentaires désactivés : fréquent, pas une erreur d'étude
+            log.info("youtube : commentaires indisponibles pour %s (%s)", vid, e)
+            continue
+        for f in fils.get("items") or []:
+            c = ((f.get("snippet") or {}).get("topLevelComment") or {}).get("snippet") or {}
+            texte = masquer((c.get("textOriginal") or "").strip())
+            if texte:      # ni nom ni identifiant d'auteur
+                v["commentaires"].append({"texte": texte, "likes": int(c.get("likeCount", 0) or 0),
+                                          "date": c.get("publishedAt")})
+
+
+def _preparer(max_commentaires, res: "ResultatYouTube", client):
+    """Clé, client et budget ; None si la clé est absente (erreur notée dans res)."""
+    cle = os.getenv("YOUTUBE_API_KEY", "").strip()
+    if not cle:
+        res.erreurs.append("YOUTUBE_API_KEY vide dans .env : YouTube ignoré")
+        log.warning("youtube : YOUTUBE_API_KEY vide dans .env, source ignorée")
+        return None
+    client = client or ClientPoli(delai_min=float(os.getenv("YOUTUBE_DELAI", 0.5)), timeout=30)
+    appeler = _Appelant(client, cle, int(os.getenv("YOUTUBE_QUOTA_ETUDE", 1000)), res)
+    nb_comm = max(0, min(int(max_commentaires if max_commentaires is not None
+                             else os.getenv("YOUTUBE_COMMENTAIRES_PAR_VIDEO", 20)), 100))
+    return appeler, nb_comm
+
+
 def chercher(mots_cles: list[str], objectif: str = "", langues: tuple[str, ...] = ("fr", "en"),
              max_videos: int | None = None, max_commentaires: int | None = None, periode_jours: int = 365,
              region: str | None = None, client=None, maintenant: datetime | None = None) -> ResultatYouTube:
@@ -101,21 +160,15 @@ def chercher(mots_cles: list[str], objectif: str = "", langues: tuple[str, ...] 
     Ne lève pas d'exception : les erreurs (clé absente, quota, source indisponible) sont dans res.erreurs.
     """
     res = ResultatYouTube(requete=construire_requete(mots_cles, objectif))
-    cle = os.getenv("YOUTUBE_API_KEY", "").strip()
-    if not cle:
-        res.erreurs.append("YOUTUBE_API_KEY vide dans .env : YouTube ignoré")
-        log.warning("youtube : YOUTUBE_API_KEY vide dans .env, source ignorée")
-        return res
     if not res.requete:
         res.erreurs.append("YouTube : ni mot-clé ni objectif")
         return res
-
+    prep = _preparer(max_commentaires, res, client)
+    if prep is None:
+        return res
+    appeler, nb_comm = prep
     maintenant = maintenant or datetime.now(timezone.utc)
-    client = client or ClientPoli(delai_min=float(os.getenv("YOUTUBE_DELAI", 0.5)), timeout=30)
-    appeler = _Appelant(client, cle, int(os.getenv("YOUTUBE_QUOTA_ETUDE", 1000)), res)
     nb_videos = max(1, min(int(max_videos or os.getenv("YOUTUBE_VIDEOS_PAR_RECHERCHE", 10)), 50))
-    nb_comm = max(0, min(int(max_commentaires if max_commentaires is not None
-                             else os.getenv("YOUTUBE_COMMENTAIRES_PAR_VIDEO", 20)), 100))
     depuis = (maintenant - timedelta(days=periode_jours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     region = (region or os.getenv("YOUTUBE_REGION", "")).strip().upper()
     filtre_pays = {"regionCode": region} if re.fullmatch(r"[A-Z]{2}", region) else {}
@@ -134,50 +187,12 @@ def chercher(mots_cles: list[str], objectif: str = "", langues: tuple[str, ...] 
             nouvelles = []
             for it in trouve.get("items") or []:
                 vid = (it.get("id") or {}).get("videoId")
-                if not vid or vid in videos:
-                    continue
-                sn = it.get("snippet") or {}
-                videos[vid] = {
-                    "source": "youtube", "video_id": vid, "url": f"https://www.youtube.com/watch?v={vid}",
-                    "titre": html.unescape(sn.get("title", "")).strip(),
-                    "description": masquer(html.unescape(sn.get("description", "")).strip()),
-                    "chaine": sn.get("channelTitle", ""),         # chaîne publique, pas un particulier
-                    "date_publication": sn.get("publishedAt"),
-                    "langue_recherche": langue,
-                    "vues": None, "likes": None, "nb_commentaires": None,
-                    "commentaires": [],
-                }
-                nouvelles.append(vid)
+                if vid and vid not in videos:
+                    videos[vid] = _nouvelle_video(vid, it.get("snippet") or {}, langue)
+                    nouvelles.append(vid)
             log.info("youtube : %s : %d vidéo(s) nouvelle(s) pour %s", langue, len(nouvelles), res.requete)
-            if not nouvelles:
-                continue
-
-            try:
-                stats = appeler("videos", part="statistics", id=",".join(nouvelles))
-                for it in stats.get("items") or []:
-                    st, v = it.get("statistics") or {}, videos.get(it.get("id"))
-                    if v:
-                        v.update(vues=int(st.get("viewCount", 0) or 0), likes=int(st.get("likeCount", 0) or 0),
-                                 nb_commentaires=int(st.get("commentCount", 0) or 0))
-            except SourceIndisponible as e:
-                res.erreurs.append(f"YouTube / {langue} / statistiques : {e}")
-
-            for vid in nouvelles:
-                v = videos[vid]
-                if nb_comm == 0 or v["nb_commentaires"] == 0:
-                    continue
-                try:
-                    fils = appeler("commentThreads", part="snippet", videoId=vid, maxResults=nb_comm,
-                                   order="relevance", textFormat="plainText")
-                except SourceIndisponible as e:      # commentaires désactivés : fréquent, pas une erreur d'étude
-                    log.info("youtube : commentaires indisponibles pour %s (%s)", vid, e)
-                    continue
-                for f in fils.get("items") or []:
-                    c = ((f.get("snippet") or {}).get("topLevelComment") or {}).get("snippet") or {}
-                    texte = masquer((c.get("textOriginal") or "").strip())
-                    if texte:      # ni nom ni identifiant d'auteur
-                        v["commentaires"].append({"texte": texte, "likes": int(c.get("likeCount", 0) or 0),
-                                                  "date": c.get("publishedAt")})
+            if nouvelles:
+                _completer(appeler, videos, nouvelles, nb_comm, res, langue)
     except QuotaEpuise as e:
         res.erreurs.append(str(e))
         log.error("youtube : %s ; collecte YouTube arrêtée", e)
@@ -185,4 +200,81 @@ def chercher(mots_cles: list[str], objectif: str = "", langues: tuple[str, ...] 
     res.videos = list(videos.values())
     log.info("youtube : %d vidéo(s), %d commentaire(s), %d unité(s) de quota",
              len(res.videos), sum(len(v["commentaires"]) for v in res.videos), res.unites)
+    return res
+
+
+_CHAINE = re.compile(r"youtube\.com/(?:(@[\w.-]+)|channel/(UC[\w-]{20,}))", re.I)
+_VIDEO = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/)|youtu\.be/)([\w-]{11})", re.I)
+
+
+def identifiant_chaine(url: str) -> str | None:
+    """« @pseudo » ou identifiant « UC… » d'une adresse de chaîne YouTube."""
+    m = _CHAINE.search(url or "")
+    return (m.group(1) or m.group(2)) if m else None
+
+
+def identifiant_video(url: str) -> str | None:
+    m = _VIDEO.search(url or "")
+    return m.group(1) if m else None
+
+
+def depuis_liens(liens: list[str], max_videos: int | None = None, max_commentaires: int | None = None,
+                 client=None) -> ResultatYouTube:
+    """Vidéos des chaînes et vidéos données par l'utilisateur (bibliothèque de sources).
+
+    Chaîne : ses dernières vidéos (2 unités de quota) ; vidéo : elle-même (statistiques, 1 unité).
+    Aucune recherche par mot-clé : seules les sources choisies par l'utilisateur sont lues.
+    """
+    res = ResultatYouTube(requete="liens de l'utilisateur")
+    chaines = list(dict.fromkeys(c for c in map(identifiant_chaine, liens or []) if c))
+    ids_videos = list(dict.fromkeys(v for v in map(identifiant_video, liens or []) if v))
+    if not chaines and not ids_videos:
+        return res
+    prep = _preparer(max_commentaires, res, client)
+    if prep is None:
+        return res
+    appeler, nb_comm = prep
+    nb_videos = max(1, min(int(max_videos or os.getenv("YOUTUBE_VIDEOS_PAR_RECHERCHE", 10)), 50))
+    videos: dict[str, dict] = {}
+    try:
+        for chaine in chaines:
+            params = {"forHandle": chaine} if chaine.startswith("@") else {"id": chaine}
+            try:
+                infos = appeler("channels", part="contentDetails", **params)
+                items = infos.get("items") or []
+                if not items:
+                    res.erreurs.append(f"YouTube : chaîne introuvable ({chaine})")
+                    continue
+                envois = ((items[0].get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads")
+                liste = appeler("playlistItems", part="snippet", playlistId=envois, maxResults=nb_videos)
+            except SourceIndisponible as e:
+                res.erreurs.append(f"YouTube / chaîne {chaine} : {e}")
+                continue
+            nouvelles = []
+            for it in liste.get("items") or []:
+                sn = it.get("snippet") or {}
+                vid = (sn.get("resourceId") or {}).get("videoId")
+                if vid and vid not in videos:
+                    videos[vid] = _nouvelle_video(vid, sn, None)
+                    nouvelles.append(vid)
+            log.info("youtube : chaîne %s : %d vidéo(s)", chaine, len(nouvelles))
+            _completer(appeler, videos, nouvelles, nb_comm, res, f"chaîne {chaine}")
+
+        seules = [v for v in ids_videos if v not in videos]
+        for i in range(0, len(seules), 50):
+            try:
+                infos = appeler("videos", part="snippet", id=",".join(seules[i:i + 50]))
+            except SourceIndisponible as e:
+                res.erreurs.append(f"YouTube / vidéos : {e}")
+                continue
+            for it in infos.get("items") or []:
+                videos[it["id"]] = _nouvelle_video(it["id"], it.get("snippet") or {}, None)
+        trouvees = [v for v in seules if v in videos]
+        _completer(appeler, videos, trouvees, nb_comm, res, "vidéos")
+    except QuotaEpuise as e:
+        res.erreurs.append(str(e))
+        log.error("youtube : %s ; collecte YouTube arrêtée", e)
+    res.videos = list(videos.values())
+    log.info("youtube : %d vidéo(s) depuis les liens de l'utilisateur, %d unité(s) de quota",
+             len(res.videos), res.unites)
     return res
