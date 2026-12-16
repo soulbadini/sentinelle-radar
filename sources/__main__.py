@@ -4,6 +4,7 @@
     python -m sources --mots-cles "voiture électrique,BYD,Tesla" --sortie data/urls.txt
     python -m sources --verifier-flux
     python -m sources --complements --mots-cles "pc portable" --noms "Jumia,Electroplanet" --region MA
+    python -m sources --complements --finance "Jumia,Label'Vie,Tesla" --sans-youtube --sans-wikipedia
 
 Le fichier --sortie (une URL par ligne) peut ensuite être donné au pipeline :
     python -m radar.main --fichier-urls data/urls.txt --objectif "..." --mots-cles "..."
@@ -42,6 +43,10 @@ def main(argv=None) -> int:
     p.add_argument("--noms", default="", type=_liste,
                    help="Avec --complements : noms à chercher sur Wikipédia (sinon les mots-clés)")
     p.add_argument("--region", default="", help="Avec --complements : code pays à 2 lettres pour YouTube (ex. MA)")
+    p.add_argument("--sans-youtube", action="store_true", help="Avec --complements : ne pas interroger YouTube")
+    p.add_argument("--sans-wikipedia", action="store_true", help="Avec --complements : ne pas interroger Wikipédia")
+    p.add_argument("--finance", default=None, type=_liste,
+                   help="Avec --complements : entreprises dont on veut les données boursières (ex. \"Jumia,Label'Vie\")")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -52,18 +57,25 @@ def main(argv=None) -> int:
         for l in verifier_flux():
             print(f"{l['nom']:<22} {l['langue'] or '':<3} robots={l['robots']:<9} {l['etat']:<20} {l['entrees']} entrée(s)")
         return 0
-    if not args.objectif and not args.mots_cles:
+    if not args.objectif and not args.mots_cles and not (args.complements and args.finance):
         p.error("donner au moins --objectif ou --mots-cles")
 
     if args.complements:
         from .complements import collecter, enregistrer as enregistrer_complements
         res = collecter(args.objectif, args.mots_cles, noms_wikipedia=args.noms or None, langues=tuple(args.langues),
-                        region=args.region or None)
+                        region=args.region or None, avec_youtube=not args.sans_youtube,
+                        avec_wikipedia=not args.sans_wikipedia, avec_finance=args.finance is not None,
+                        noms_finance=args.finance or None)
         print(f"\n{res.resume()}")
         for v in (res.youtube.videos if res.youtube else []):
             print(f"  [youtube  ] {v['url']}  {v['vues'] or 0:>9} vues  {v['titre'][:60]}")
         for a in (res.wikipedia.articles if res.wikipedia else []):
             print(f"  [wikipedia] {a['url']}  {a['vues_total'] or 0:>9} vues en {res.jours_wikipedia} j")
+        for e in (res.finance.entreprises if res.finance else []):
+            print(f"  [bourse   ] {e['nom']} -> {e['nom_officiel']} ({e['symbole']}, {e.get('place')}) : "
+                  f"{e.get('cours')} {e.get('devise') or ''}, {e.get('variation_pct')} %")
+        for n in (res.finance.non_trouvees if res.finance else []):
+            print(f"  [bourse   ] {n} : non coté ou introuvable")
         for e in res.erreurs:
             print(f"  ! {e}")
         print(f"Trace : {enregistrer_complements(res)}")

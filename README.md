@@ -62,7 +62,7 @@ sentinelle-radar/
 │   │   └── rapport.py      # graphiques et analyses                            → Abdellah
 │   └── stockage/
 │       └── database.py     # stockage (DuckDB aujourd'hui -> HDFS, PostgreSQL, MongoDB) → Doua
-├── sources/                # sans URL : IA, RSS, GDELT ; YouTube, Wikipédia ; bibliothèque de sources de l'utilisateur → Souleymane
+├── sources/                # IA, RSS, GDELT ; YouTube, Wikipédia, bourse ; bibliothèque de sources de l'utilisateur → Souleymane
 ├── infra/                  # configuration HDFS, PostgreSQL, MongoDB (docker compose)        → Souleymane
 ├── tests/                  # tests (python -m pytest)
 ├── docs/                   # documentation du projet (une fiche par partie)
@@ -75,7 +75,7 @@ sentinelle-radar/
 └── exports/session_<id>_*.csv
 ```
 
-Intégration Docker, machine centrale, solution de secours sans URL, sources YouTube et Wikipédia et bibliothèque de sources de l'utilisateur (`sources/`) → Souleymane.
+Intégration Docker, machine centrale, solution de secours sans URL, sources YouTube, Wikipédia et données boursières, bibliothèque de sources de l'utilisateur (`sources/`) → Souleymane.
 
 Toutes les commandes se lancent **depuis la racine du dépôt**.
 

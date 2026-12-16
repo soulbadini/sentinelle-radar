@@ -121,6 +121,42 @@ Sites et PDF deviennent des URL de départ du crawler ; les flux RSS fournissent
 un mot-clé ; les chaînes et vidéos YouTube sont lues sans recherche (2 unités de quota par chaîne au lieu de 100) ;
 les articles Wikipédia donnent leur introduction et leurs pages vues.
 
+## Données boursières à la demande (`sources/finance.py`)
+
+Seulement si l'utilisateur le demande, et pour les entreprises qu'il choisit (sinon les concurrents proposés
+par l'IA). Aucune place n'est privilégiée : la source est choisie pour chaque entreprise.
+
+| Source | Quand | Ce qui est récupéré | Limites |
+|---|---|---|---|
+| Bourse de Casablanca (expérimental, `FINANCE_CASABLANCA=1`) | L'entreprise y est cotée (comparaison du nom avec la liste des sociétés) ou symbole `IAM.CS` / `CASA:IAM` | Cours, variation de la dernière séance, capitalisation, secteur | Pas d'API officielle : point d'accès public du site (le même que la bibliothèque libre « casabourse »), un seul appel pour toutes les sociétés. Pas d'historique. |
+| Alpha Vantage | Toutes les autres places (NYSE, Nasdaq, Paris…) | Symbole trouvé par recherche, puis clôtures des 100 dernières séances, variation | Clé gratuite `ALPHAVANTAGE_API_KEY` : 25 requêtes par jour et 5 par minute (13 s entre deux appels). 2 requêtes par entreprise ; budget par étude `ALPHAVANTAGE_MAX_APPELS` (20). Sans clé : Casablanca seulement. |
+
+**Certificat de la Bourse de Casablanca** : le site n'envoie pas son certificat intermédiaire (« unable to get local
+issuer certificate » en Python). Au lieu de désactiver la vérification, `sources/http.py` (`completer_chaine`)
+télécharge l'intermédiaire à l'adresse indiquée dans le certificat du site, comme un navigateur, et l'ajoute aux
+autorités habituelles (`data/certificats/www.casablanca-bourse.com.pem`). La chaîne doit toujours remonter à une
+autorité racine reconnue. `CASABLANCA_CA_BUNDLE` permet de donner son propre fichier d'autorités.
+Le site raccroche ensuite sans répondre aux accès directs automatisés, même depuis un navigateur. Dans ce cas
+(connexion coupée, 401, 403, 429), le navigateur du crawler (Patchright, sans affichage) ouvre la page des cours
+comme un visiteur, et les cotations sont lues dans les données incluses dans la page (`__NEXT_DATA__`, site en
+Next.js), comme le permet la règle du professeur sur les fonctions furtives.
+
+**Limite connue (essais du 16/12/2026)** : même avec la chaîne de certificats complétée et le navigateur du
+crawler, le site refuse les accès automatisés (connexion coupée sur le point d'accès, page sans cotations pour le
+navigateur sans affichage). Casablanca est donc **désactivée par défaut** (`FINANCE_CASABLANCA=0`) ; les données
+boursières passent par Alpha Vantage, qui couvre les sociétés cotées hors Maroc (dont Jumia, à New York). Le code
+reste en place pour un nouvel essai si le site change.
+
+Une entreprise non cotée ou introuvable est ignorée (listée comme « non trouvée »), sans bloquer l'étude.
+Chaque entreprise devient une page `api-finance` (non envoyée à l'extraction du tableau) et des séries
+`cours_cloture`, `cours`, `variation_pct`, `capitalisation` dans `series(res)` pour les tableaux de bord.
+
+```powershell
+python -m sources --complements --finance "Jumia,Tesla" --sans-youtube --sans-wikipedia
+python -m radar.main --objectif "..." --mots-cles "..." --finance                       # concurrents proposés par l'IA
+python -m radar.main --objectif "..." --mots-cles "..." --finance-noms "Jumia,Label'Vie" --finance-symboles TSLA
+```
+
 ## À faire dans les autres parties
 
 **Nada (interface, `app/app.py`)**
@@ -163,3 +199,9 @@ les articles Wikipédia donnent leur introduction et leurs pages vues.
   URL de départ, la profondeur à 0 pour `page` et ne suivre que les liens qui contiennent le motif pour `motif`.
 - **Doua** : la bibliothèque est un fichier JSON ; elle peut passer dans une table PostgreSQL `sources_utilisateur`
   (mêmes champs) si l'interface doit la partager entre plusieurs postes.
+
+**Suite données boursières**
+- **Nada** : une case « Données boursières des concurrents » dans « Nouvelle étude » (`--finance`), avec un champ
+  facultatif pour les entreprises (`--finance-noms`).
+- **Doua / Abdellah** : les séries `cours_cloture`, `variation_pct` et `capitalisation` de `series(res)` vont dans
+  la table d'indicateurs PostgreSQL, pour un graphique Superset « cours des concurrents ».
