@@ -3,6 +3,7 @@
     python -m sources --objectif "Comparer les prix des PC portables au Maroc" --mots-cles "pc portable,laptop"
     python -m sources --mots-cles "voiture électrique,BYD,Tesla" --sortie data/urls.txt
     python -m sources --verifier-flux
+    python -m sources --complements --mots-cles "pc portable" --noms "Jumia,Electroplanet" --region MA
 
 Le fichier --sortie (une URL par ligne) peut ensuite être donné au pipeline :
     python -m radar.main --fichier-urls data/urls.txt --objectif "..." --mots-cles "..."
@@ -36,6 +37,11 @@ def main(argv=None) -> int:
     p.add_argument("--sans-presse", action="store_true", help="Ne pas chercher d'articles (GDELT, RSS)")
     p.add_argument("--sortie", help="Fichier texte où écrire les URL (une par ligne)")
     p.add_argument("--verifier-flux", action="store_true", help="Vérifier les flux du registre RSS et quitter")
+    p.add_argument("--complements", action="store_true",
+                   help="Chercher seulement sur YouTube et Wikipédia (sans IA ni collecte) et quitter")
+    p.add_argument("--noms", default="", type=_liste,
+                   help="Avec --complements : noms à chercher sur Wikipédia (sinon les mots-clés)")
+    p.add_argument("--region", default="", help="Avec --complements : code pays à 2 lettres pour YouTube (ex. MA)")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -48,6 +54,20 @@ def main(argv=None) -> int:
         return 0
     if not args.objectif and not args.mots_cles:
         p.error("donner au moins --objectif ou --mots-cles")
+
+    if args.complements:
+        from .complements import collecter, enregistrer as enregistrer_complements
+        res = collecter(args.objectif, args.mots_cles, noms_wikipedia=args.noms or None, langues=tuple(args.langues),
+                        region=args.region or None)
+        print(f"\n{res.resume()}")
+        for v in (res.youtube.videos if res.youtube else []):
+            print(f"  [youtube  ] {v['url']}  {v['vues'] or 0:>9} vues  {v['titre'][:60]}")
+        for a in (res.wikipedia.articles if res.wikipedia else []):
+            print(f"  [wikipedia] {a['url']}  {a['vues_total'] or 0:>9} vues en {res.jours_wikipedia} j")
+        for e in res.erreurs:
+            print(f"  ! {e}")
+        print(f"Trace : {enregistrer_complements(res)}")
+        return 0
 
     client_ia = None
     if args.ia != "aucune":

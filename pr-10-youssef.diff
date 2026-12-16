@@ -1,0 +1,134 @@
+diff --git a/radar/config.py b/radar/config.py
+index 59a5ccd..a0fe3ca 100644
+--- a/radar/config.py
++++ b/radar/config.py
+@@ -123,6 +123,9 @@ class OllamaConfig:
+     max_caracteres: int = 6000           # contenu envoyé au LLM (tronqué)
+ 
+ 
++HTML_BRUT_MAX = 2_000_000   # caractères de HTML brut gardés par page (environ 2 Mo)
++
++
+ @dataclass
+ class PageScrapee:
+     """Une page récupérée puis enrichie (scores, mots-clés)."""
+@@ -138,6 +141,9 @@ class PageScrapee:
+     moteur: str = ""
+     bloque: bool = False                 # challenge anti-bot non franchi
+     erreur: Optional[str] = None
++    # --- copies brutes, prises avant tout nettoyage (pour HDFS) ---
++    html_brut: str = ""                  # HTML tel que le navigateur l'a affiché (HTML_BRUT_MAX au plus)
++    markdown_brut: str = ""              # Markdown avant le nettoyage de radar/traitement
+     # --- enrichissements (relevance.py) ---
+     mots_cles_trouves: List[str] = field(default_factory=list)
+     occurrences: dict = field(default_factory=dict)      # {mot_cle: nb}
+diff --git a/radar/crawler/scraper.py b/radar/crawler/scraper.py
+index 4eb4eaa..af9630a 100644
+--- a/radar/crawler/scraper.py
++++ b/radar/crawler/scraper.py
+@@ -36,6 +36,7 @@ from urllib.robotparser import RobotFileParser
+ import requests
+ 
+ from radar.config import (
++    HTML_BRUT_MAX,
+     MARQUEURS_CHALLENGE_HTML,
+     MARQUEURS_CHALLENGE_TITRE,
+     VIEWPORTS,
+@@ -354,10 +355,12 @@ class Crawler:
+                     date_scraping=datetime.now(), statut_http=res.statut,
+                     moteur=nav.nom_moteur, bloque=res.bloque, erreur=res.erreur,
+                 )
++                page.html_brut = (res.html or "")[:HTML_BRUT_MAX]     # gardé aussi si bloqué : diagnostic
+ 
+                 if res.html and not res.bloque:
+                     titre, markdown, liens = html_vers_markdown(res.html, res.url_finale or url)
+                     page.titre, page.contenu_markdown = titre, markdown
++                    page.markdown_brut = markdown     # copie : le nettoyage modifie contenu_markdown
+                     empreinte = hash(markdown)
+                     if markdown and empreinte in hashes:
+                         log.info("Contenu dupliqué ignoré : %s", url)
+diff --git a/tests/test_crawler_html_brut.py b/tests/test_crawler_html_brut.py
+new file mode 100644
+index 0000000..2e64507
+--- /dev/null
++++ b/tests/test_crawler_html_brut.py
+@@ -0,0 +1,79 @@
++"""Copies brutes du crawler (html_brut, markdown_brut) pour HDFS.
++Sans réseau ni navigateur : les réponses des sites sont simulées."""
++import asyncio
++
++import pytest
++
++from radar.config import HTML_BRUT_MAX, ScraperConfig
++from radar.crawler import scraper
++from radar.crawler.scraper import Crawler, ResultatPage
++from radar.traitement.nettoyage import nettoyer_pages
++from radar.traitement.relevance import ScoreurPertinence
++
++
++class FauxContexte:
++    async def close(self):
++        pass
++
++
++class FauxNavigateur:
++    nom_moteur = "simulé"
++
++    def __init__(self, reponses):
++        self.reponses = reponses
++
++    async def nouveau_contexte(self):
++        return FauxContexte()
++
++    async def charger(self, contexte, url):
++        return self.reponses[url]
++
++
++@pytest.fixture(autouse=True)
++def sans_attente(monkeypatch):
++    async def dormir(_):
++        pass
++
++    monkeypatch.setattr(scraper.asyncio, "sleep", dormir)
++
++
++def crawler():
++    cfg = ScraperConfig(profondeur_max=0, delai_min=0, delai_max=0, respecter_robots=False)
++    return Crawler(cfg, ScoreurPertinence("trouver les livres", ["livre"]))
++
++
++def lire(url, html, bloque=False):
++    res = ResultatPage(url, url, 403 if bloque else 200, html, bloque)
++    return asyncio.run(crawler()._crawler_site(FauxNavigateur({url: res}), url))
++
++
++LIVRE = """<html><head><title>Un livre</title></head><body><main>
++<h1>Un livre</h1><p class="star-rating Three">Prix : 51,77 £</p>
++<p>Contact : libraire@exemple.ma</p></main></body></html>"""
++
++
++def test_html_et_markdown_bruts_gardes():
++    page = lire("https://livres.test/livre", LIVRE)[0]
++    assert page.html_brut == LIVRE                       # la note n'existe que dans le HTML
++    assert 'class="star-rating Three"' in page.html_brut
++    assert "51,77" in page.markdown_brut and page.markdown_brut == page.contenu_markdown
++
++
++def test_le_nettoyage_ne_touche_pas_les_copies_brutes():
++    page = lire("https://livres.test/livre", LIVRE)[0]
++    nettoyer_pages([page])
++    assert "libraire@exemple.ma" not in page.contenu_markdown     # masqué par le traitement
++    assert "libraire@exemple.ma" in page.markdown_brut            # la copie brute reste intacte
++    assert "libraire@exemple.ma" in page.html_brut
++
++
++def test_page_bloquee_garde_son_html_pour_le_diagnostic():
++    html = "<html><head><title>Just a moment...</title></head><body></body></html>"
++    page = lire("https://protege.test/", html, bloque=True)[0]
++    assert page.bloque and page.html_brut == html and page.markdown_brut == ""
++
++
++def test_html_brut_limite_en_taille():
++    enorme = "<html><body><p>livre</p>" + "x" * (HTML_BRUT_MAX + 1000) + "</body></html>"
++    page = lire("https://gros.test/", enorme)[0]
++    assert len(page.html_brut) == HTML_BRUT_MAX
