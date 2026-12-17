@@ -25,6 +25,8 @@ class Faits:
     sections: dict[str, list[str]] = field(default_factory=dict)    # titre → lignes de texte
     nombres: set[float] = field(default_factory=set)                # tous les chiffres du dossier
     sources: list[dict] = field(default_factory=list)               # pages citées (titre, url)
+    recherche: str = ""                                             # mode de recherche des passages (RAG)
+    remarques: list[str] = field(default_factory=list)
 
     def en_texte(self) -> str:
         blocs = [f"ÉTUDE n°{self.session_id} : {self.objectif}"]
@@ -61,7 +63,10 @@ def _pct(part, total, faits: Faits) -> str:
     return _n(100 * part / total, faits, 1) + " %" if total else "0 %"
 
 
-def rassembler(source, session_id: int | None = None) -> Faits:
+def rassembler(source, session_id: int | None = None, demande: str | None = None, mode: str | None = None,
+               embeddeur=None) -> Faits:
+    """Dossier de faits d'une étude. Avec une demande, les extraits sont les passages retrouvés pour elle (RAG :
+    BM25, FAISS ou les deux, voir tableaux.rag) ; sans demande, ce sont les pages les plus pertinentes."""
     catalogue, requetes = construire(source, session_id)
     sid = catalogue.session_id
     f = Faits(sid, catalogue.objectif, catalogue.entite)
@@ -155,6 +160,18 @@ def rassembler(source, session_id: int | None = None) -> Faits:
                 ligne += f"{_n(r.derniere, f)} le {str(r.fin)[:10]}"
             sec.append(ligne)
         f.sections["Séries datées (pages vues, vidéos, bourse)"] = sec
+
+    # Passages retrouvés pour la demande (RAG)
+    if demande and "pages" in requetes:
+        from .rag import retrouver
+        rech = retrouver(source, sid, demande, k=MAX_EXTRAITS, mode=mode, embeddeur=embeddeur)
+        f.recherche, f.remarques = rech.mode, rech.remarques
+        sec = []
+        for i, p in enumerate(rech.passages, 1):
+            sec.append(f"[{i}] {p.titre} ({p.url}) : {p.texte}")
+            f.sources.append({"numero": i, "titre": p.titre, "url": p.url})
+        f.sections[f"Passages retrouvés pour la demande (recherche {rech.mode}, à citer par leur numéro)"] = sec
+        return f
 
     # Extraits des pages les plus pertinentes (texte brut, pour les citations)
     if "pages" in requetes:

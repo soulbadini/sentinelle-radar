@@ -114,18 +114,21 @@ def resultats_en_texte(tdb) -> tuple[str, set[float]]:
     return "\n\n".join(blocs) + "\n", nombres
 
 
-def consigne_reponse(question: str, resultats: str) -> str:
+def consigne_reponse(question: str, resultats: str, passages: str = "") -> str:
+    bloc = (f"\nPASSAGES DES PAGES COLLECTÉES, RETROUVÉS POUR CETTE QUESTION (à citer par leur numéro [n]) :\n"
+            f"{passages}\n") if passages else ""
     return f"""QUESTION DE L'UTILISATEUR : {question}
 
 RÉSULTATS CALCULÉS SUR LES DONNÉES DE SON ÉTUDE :
-{resultats}
-Réponds à la question en français, en 1 à 4 phrases, UNIQUEMENT à partir de ces résultats :
+{resultats}{bloc}
+Réponds à la question en français, en 1 à 4 phrases, UNIQUEMENT à partir de ces résultats{" et passages" if passages else ""} :
 - reprends les nombres tels qu'ils apparaissent (tu peux arrondir, sans calcul nouveau) ;
+- quand tu t'appuies sur un passage, cite son numéro entre crochets, ex. [2] ;
 - si les résultats ne suffisent pas, dis-le clairement et ce qu'il faudrait collecter ;
 - pas de connaissance extérieure, pas de supposition.
 
-Réponds UNIQUEMENT en JSON : {{"reponse": "...", "complete": true}}  (complete = false si la réponse est
-partielle ou impossible)"""
+Réponds UNIQUEMENT en JSON : {{"reponse": "...", "complete": true, "sources": [numéros cités]}}
+(complete = false si la réponse est partielle ou impossible)"""
 
 
 # --------------------------------------------------------------------------- synthèses

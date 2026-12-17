@@ -21,6 +21,7 @@ altair==6.4.0
 
 # --- Stockage & BI ---
 duckdb==2.0.1
+faiss-cpu==1.16.1           # RAG : recherche des passages par le sens (tableaux/rag.py)
 pandas==3.1.2
 matplotlib==3.11.2
 
