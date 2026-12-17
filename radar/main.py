@@ -88,6 +88,8 @@ def construire_parser() -> argparse.ArgumentParser:
     g.add_argument("--ignorer-consigne", action="store_true",
                    help="Ne pas déduire les options de l'objectif (sources demandées ou refusées, pays, période) : "
                         "seules les options passées comptent")
+    g.add_argument("--sans-rag", action="store_true",
+                   help="Ne pas calculer l'index FAISS de l'étude (recherche par le sens) à la fin de la collecte")
     g.add_argument("--ia-sur-api", action="store_true",
                    help="Envoyer aussi les vidéos et articles Wikipédia à l'extraction des lignes du tableau")
 
@@ -235,6 +237,29 @@ def appliquer_consigne(args, log) -> None:
     for e in ecartes:
         log.warning("Consigne : %s (l'option l'emporte)", e)
     print(f"CONSIGNE|{', '.join(retenus) or 'aucune option déduite'}", flush=True)    # lu par l'interface
+
+
+def indexer_rag(db, session_id: int, client_ia, log) -> None:
+    """Index FAISS de l'étude pour le RAG (tableaux/rag.py), calculé une fois à la fin de la collecte.
+    Seulement avec Gemini (embeddings) et FAISS installé ; sinon les synthèses utilisent BM25. Un échec ne
+    bloque rien : l'index sera calculé à la première demande, ou la recherche se fera par les mots."""
+    from radar.ia.llm import ClientGemini
+    from tableaux.rag import reglages
+    if reglages()["mode"] == "bm25" or not isinstance(client_ia, ClientGemini):
+        return
+    try:
+        import faiss  # noqa: F401
+    except ImportError:
+        log.info("FAISS non installé : le RAG utilisera la recherche par les mots (BM25)")
+        return
+    try:
+        from tableaux.base import SourceDuckDB
+        from tableaux.rag import indexer
+        etape("Index des passages pour les synthèses (RAG)")
+        n = indexer(SourceDuckDB(connexion=db.con), session_id)
+        log.info("Index RAG (FAISS) : %d passages vectorisés", n)
+    except Exception as exc:
+        log.warning("Index RAG non calculé (%s) : recherche par les mots en attendant", exc)
 
 
 def pages_complementaires(args, elargissement, log, sel=None, db=None, session_id=None) -> list:
@@ -398,6 +423,9 @@ def main(argv=None) -> int:
             log.info("Concurrents cités : %s", ", ".join(concurrents[:15]) or "aucun")
         except Exception as exc:        # les pages et les lignes sont déjà enregistrées
             log.error("Analyse des textes impossible : %s", exc)
+
+        if not args.sans_rag:
+            indexer_rag(db, session_id, client_ia, log)
 
         etape("Terminé")
         db.cloturer_session(session_id, len(pages))

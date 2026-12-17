@@ -176,6 +176,10 @@ def afficher_reponse(reponse: dict, st) -> None:
     st.markdown(reponse.get("reponse") or "_Pas de réponse._")
     if reponse.get("a_verifier"):
         st.warning("Chiffres absents des données calculées, à vérifier : " + ", ".join(reponse["a_verifier"]))
+    cites = {int(n) for n in reponse.get("sources") or [] if str(n).isdigit()}
+    passages = [(i, p) for i, p in enumerate(reponse.get("passages") or [], 1) if i in cites]
+    if passages:
+        st.markdown("**Sources**\n\n" + "\n".join(f"{i}. [{p.titre}]({p.url})" for i, p in passages))
     if reponse.get("tableau") is not None:
         with st.expander("Données utilisées pour répondre"):
             afficher(reponse["tableau"], st, par_ligne=1)

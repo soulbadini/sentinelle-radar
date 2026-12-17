@@ -82,12 +82,39 @@ filtre absurde → graphique écarté avec une phrase d'explication, les autres 
 
 ## Synthèses écrites
 
-1. `tableaux.faits.rassembler(source, session_id)` calcule le dossier de faits : vue d'ensemble, statistiques du
-   tableau extrait (moyennes par groupe, répartitions, 30 premières lignes), sentiment, part de voix des
-   concurrents, mots-clés, séries datées (début, fin, variation) et extraits numérotés des 8 pages les plus
-   pertinentes.
+1. `tableaux.faits.rassembler(source, session_id, demande=demande)` calcule le dossier de faits : vue d'ensemble,
+   statistiques du tableau extrait (moyennes par groupe, répartitions, 30 premières lignes), sentiment, part de
+   voix des concurrents, mots-clés, séries datées (début, fin, variation) et les **8 passages retrouvés pour la
+   demande** (RAG, ci-dessous). Sans demande, les extraits sont les 8 pages les plus pertinentes.
 2. L'IA rédige à partir du dossier seul, en Markdown, en citant les extraits [n] (`consigne_synthese`).
 3. Les chiffres du texte sont comparés à ceux du dossier (`chiffres_non_verifies(texte, faits.nombres, demande)`).
+
+## RAG : recherche des passages (`tableaux/rag.py`)
+
+Le texte des pages de l'étude est découpé en passages de 150 mots (30 mots de chevauchement). Pour une question
+ou une synthèse, les passages les plus proches de la demande sont retrouvés, numérotés et donnés à l'IA, qui les
+cite [n]. Trois modes (`RAG_RECHERCHE` dans `.env`) :
+
+| Mode | Recherche | Coût |
+|---|---|---|
+| `bm25` | Par les mots : BM25 sur les racines françaises et anglaises (module de Layla) | Aucun appel externe |
+| `faiss` | Par le sens : embeddings Gemini (`gemini-embedding-001`, 768 dimensions) dans un index FAISS | Quota Gemini |
+| `hybride` (défaut) | Les deux, classements fusionnés (Reciprocal Rank Fusion) | Quota Gemini |
+
+- **Index FAISS** : calculé une fois par étude, à la fin de la collecte (`radar/main.py`, désactivable avec
+  `--sans-rag`) ou à la première demande, et gardé dans `data/rag/session_N/` (`index.faiss`, `passages.json`).
+- **Quota gratuit** : limité en jetons par minute. Seuls les passages des pages les plus pertinentes sont
+  vectorisés (`RAG_MAX_PASSAGES=200`), nettoyés des liens et adresses, par lots de `RAG_PAR_LOT=20` au rythme de
+  `RAG_TPM=20000` jetons par minute : quelques minutes par étude, une seule fois. Sur un refus de Google (429),
+  le message est affiché, l'envoi attend le délai indiqué et réduit ses lots ; si le quota du jour est épuisé,
+  il s'arrête tout de suite. BM25 couvre toutes les pages.
+- **Repli** : sans FAISS, sans clé Gemini ou quota épuisé, la recherche se fait par BM25 et le signale
+  (`faits.remarques`). Une demande n'échoue jamais à cause de la recherche par le sens.
+- **Pourquoi FAISS et pas une base vectorielle en service** : FAISS est une bibliothèque, sans serveur à faire
+  tourner ; les textes et liens restent dans DuckDB, FAISS ne garde que les vecteurs. Une recherche exhaustive
+  (`IndexFlatIP`, cosinus sur vecteurs normalisés) suffit à quelques milliers de passages par étude.
+- **Comparer les modes** sur une même étude : `python -m tableaux --passages "délais de livraison" --mode bm25`,
+  puis `--mode faiss`, puis `--mode hybride` (passages, scores et temps de réponse).
 
 ## Utilisation
 
@@ -102,6 +129,8 @@ docker compose exec radar python -m tableaux --question "quel concurrent est le 
 docker compose exec radar python -m tableaux --synthese "fais une analyse SWOT de Jumia"       # avec l'IA
 docker compose exec radar python -m tableaux --faits                       # dossier de faits de l'étude
 docker compose exec radar python -m tableaux --classer "résume la position de Jumia"          # type, sans IA
+docker compose exec radar python -m tableaux --indexer                     # index FAISS de l'étude (RAG)
+docker compose exec radar python -m tableaux --passages "délais de livraison" --mode hybride   # passages (RAG)
 ```
 
 La page est écrite dans `data/rapports/session_N/tableau_de_bord.html` (dossier partagé avec Windows : l'ouvrir
@@ -140,12 +169,15 @@ def planifier_tableau(client, demande, catalogue) -> dict:
 
 def repondre_question(client, question, catalogue, source) -> dict:
     """plan = client.generer_json(consigne_question(...)) ; tdb = generer(plan, source, catalogue.session_id) ;
-    texte, nombres = resultats_en_texte(tdb) ; rep = client.generer_json(consigne_reponse(question, texte)).
-    Retourne {"reponse", "complete", "tableau": tdb,
+    texte, nombres = resultats_en_texte(tdb) ;
+    rech = tableaux.rag.retrouver(source, catalogue.session_id, question, k=6)            # RAG
+    rep = client.generer_json(consigne_reponse(question, texte, passages_en_texte(rech.passages))).
+    Retourne {"reponse", "complete", "sources", "passages": rech.passages, "tableau": tdb,
               "a_verifier": chiffres_non_verifies(rep["reponse"], nombres, question)}."""
 
 def rediger_synthese(client, demande, faits) -> dict:
-    """syn = client.generer_json(consigne_synthese(demande, faits)).
+    """faits = tableaux.faits.rassembler(source, session_id, demande=demande)  (fait par l'appelant : RAG)
+    syn = client.generer_json(consigne_synthese(demande, faits)).
     Retourne {"titre", "texte", "sources", "a_verifier": chiffres_non_verifies(syn["texte"], faits.nombres, demande)}."""
 ```
 
@@ -168,6 +200,9 @@ Garder l'historique des demandes de la session dans `st.session_state`, comme un
   pour que les mêmes plans fonctionnent sur PostgreSQL.
 
 ## Tests
+
+`tests/test_rag.py` : découpage en passages, BM25, requêtes d'embeddings Gemini (HTTP simulé, quota dépassé),
+index FAISS construit puis réutilisé, recherche hybride et repli sur BM25.
 
 `tests/test_tableaux.py` couvre aussi le classement des demandes, le contrôle des chiffres, la mise en texte des
 résultats et le dossier de faits sur la base de test.

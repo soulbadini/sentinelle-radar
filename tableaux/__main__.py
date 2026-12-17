@@ -9,6 +9,8 @@
     python -m tableaux --synthese "fais une analyse SWOT de Jumia"                # avec l'IA (radar/ia)
     python -m tableaux --faits                              # dossier de faits donné à l'IA pour une synthèse
     python -m tableaux --classer "résume la position de Jumia"                    # type de demande
+    python -m tableaux --passages "délais de livraison" --mode hybride            # passages retrouvés (RAG)
+    python -m tableaux --indexer                            # calcule l'index FAISS de l'étude
 
 La page HTML est écrite dans data/rapports/ (ou --sortie), visible depuis Windows, et s'ouvre dans un navigateur.
 """
@@ -41,6 +43,9 @@ def _ia(fonction: str):
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+    import logging
+    logging.basicConfig(level=logging.INFO, format="%(message)s")     # progression des embeddings
+    logging.getLogger("faiss").setLevel(logging.WARNING)               # messages de chargement sans intérêt
     p = argparse.ArgumentParser(prog="python -m tableaux", description="Tableaux de bord à la demande")
     p.add_argument("--db", default="data/scraping.duckdb", help="Base DuckDB")
     p.add_argument("--session", type=int, default=None, help="Numéro de l'étude (défaut : la dernière)")
@@ -54,6 +59,11 @@ def main(argv=None) -> int:
     quoi.add_argument("--synthese", help="Texte à rédiger : résumé, analyse SWOT, recommandations…")
     quoi.add_argument("--faits", action="store_true", help="Afficher le dossier de faits de l'étude")
     quoi.add_argument("--classer", help="Type de la demande (étude, tableau, question, synthèse) sans IA")
+    quoi.add_argument("--passages", help="Passages retrouvés pour une demande (RAG), avec le mode utilisé")
+    quoi.add_argument("--indexer", action="store_true", help="Calculer l'index FAISS de l'étude (embeddings Gemini)")
+    p.add_argument("--mode", choices=["bm25", "faiss", "hybride"], help="Avec --passages : mode de recherche "
+                   "(défaut : RAG_RECHERCHE du .env, sinon hybride)")
+    p.add_argument("-k", type=int, default=8, help="Avec --passages : nombre de passages")
     p.add_argument("--json", action="store_true", help="Avec --catalogue : sortie JSON")
     p.add_argument("--sortie", help="Fichier HTML (défaut : data/rapports/session_N/tableau_de_bord.html)")
     args = p.parse_args(argv)
@@ -65,9 +75,16 @@ def main(argv=None) -> int:
 
     with SourceDuckDB(args.db) as source:
         cat = catalogue_etude(source, args.session)
+        if args.passages:
+            return _afficher_passages(source, cat.session_id, args.passages, args.mode, args.k)
+        if args.indexer:
+            from .rag import indexer
+            print(f"Index FAISS : {indexer(source, cat.session_id)} passages vectorisés "
+                  f"(data/rag/session_{cat.session_id}/)")
+            return 0
         if args.faits or args.synthese:
             from .faits import rassembler
-            faits = rassembler(source, cat.session_id)
+            faits = rassembler(source, cat.session_id, demande=args.synthese)
             if args.faits:
                 print(faits.en_texte())
                 return 0
@@ -110,6 +127,19 @@ def main(argv=None) -> int:
     sortie.parent.mkdir(parents=True, exist_ok=True)
     sortie.write_text(en_html(tdb), encoding="utf-8")
     print("Page :", sortie)
+    return 0
+
+
+def _afficher_passages(source, session_id, demande, mode, k) -> int:
+    import time
+    from .rag import retrouver
+    debut = time.perf_counter()
+    rech = retrouver(source, session_id, demande, k=k, mode=mode)
+    print(f"Recherche {rech.mode} : {len(rech.passages)} passage(s) en {time.perf_counter() - debut:.2f}s")
+    for r in rech.remarques:
+        print("  !", r)
+    for i, p in enumerate(rech.passages, 1):
+        print(f"\n[{i}] score {p.score:.4f} · {p.titre} ({p.url})\n    {p.texte[:300]}")
     return 0
 
 
