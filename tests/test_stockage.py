@@ -80,6 +80,7 @@ def test_mot_de_passe_avec_caracteres_speciaux():
 
 
 # ---------- Intégration (dans le conteneur, avec les vraies bases) ----------
+@pytest.mark.integration
 @pytest.mark.skipif(not all(os.getenv(v) for v in ("PG_DSN", "MONGO_URI", "HDFS_URL")),
                     reason="PostgreSQL, MongoDB et HDFS requis (lancer dans le conteneur radar)")
 def test_integration_trois_bases(tmp_path):
