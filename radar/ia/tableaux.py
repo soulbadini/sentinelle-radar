@@ -21,14 +21,29 @@ from typing import Any, Dict
 from tableaux import consigne_ia, generer, verifier
 from tableaux.rag import passages_en_texte, retrouver
 from tableaux.reponses import (TYPES_DEMANDE, chiffres_non_verifies, classer_sans_ia, consigne_classement,
-                               consigne_question, consigne_reponse, consigne_synthese, resultats_en_texte)
+                               consigne_question, consigne_reponse, consigne_synthese, nombres_du_texte,
+                               resultats_en_texte)
 
 log = logging.getLogger(__name__)
+
+# Règles ajoutées aux consignes de référence après un essai réel (étude UltraPC) : l'IA avait ajouté un filtre
+# sur le site que la question ne demandait pas, et répondu « 10590 » au lieu de « 2199 ».
+REGLES_PLAN = (
+    "\nRègles supplémentaires :\n"
+    "- N'ajoute AUCUN filtre que la demande ne mentionne pas : pas de filtre sur le site, la marque ou la "
+    "devise, sauf si la demande les nomme.\n"
+    "- Pour « le moins cher » ou « le plus cher » : un tableau ou des barres triés sur le prix, avec une "
+    "petite limite (5 par exemple).\n")
 
 
 def _dict(valeur: Any) -> Dict:
     """Une réponse d'IA qui n'est pas un objet JSON est traitée comme vide."""
     return valeur if isinstance(valeur, dict) else {}
+
+
+def _nombres_ecrits(texte: str) -> set:
+    """Tous les nombres écrits dans un texte (pour ne pas signaler ceux qui viennent du dossier)."""
+    return {valeur for _, valeur in nombres_du_texte(texte)}
 
 
 def classer_demande(client, texte: str, etude_existante: bool = True) -> str:
@@ -46,7 +61,7 @@ def classer_demande(client, texte: str, etude_existante: bool = True) -> str:
 
 def planifier_tableau(client, demande: str, catalogue) -> Dict:
     """Plan JSON des graphiques. Si le plan contient des erreurs, un 2e essai avec la liste des erreurs."""
-    consigne = consigne_ia(demande, catalogue)
+    consigne = consigne_ia(demande, catalogue) + REGLES_PLAN
     plan = _dict(client.generer_json(consigne))
     verification = verifier(plan, catalogue)
     if not verification.erreurs:
@@ -61,7 +76,7 @@ def planifier_tableau(client, demande: str, catalogue) -> Dict:
 
 def repondre_question(client, question: str, catalogue, source) -> Dict:
     """Plan -> calcul -> réponse rédigée à partir des résultats et des passages retrouvés (RAG)."""
-    plan = _dict(client.generer_json(consigne_question(question, catalogue)))
+    plan = _dict(client.generer_json(consigne_question(question, catalogue) + REGLES_PLAN))
     tdb = generer(plan, source, catalogue.session_id)
     texte, nombres = resultats_en_texte(tdb)
     try:
@@ -69,21 +84,24 @@ def repondre_question(client, question: str, catalogue, source) -> Dict:
     except Exception as exc:                 # la recherche ne doit jamais faire échouer la réponse
         log.warning("Recherche de passages impossible : %s", exc)
         passages = []
-    rep = _dict(client.generer_json(consigne_reponse(question, texte, passages_en_texte(passages))))
+    texte_passages = passages_en_texte(passages)
+    rep = _dict(client.generer_json(consigne_reponse(question, texte, texte_passages)))
     reponse = str(rep.get("reponse") or "Je n'ai pas pu formuler de réponse à partir des données.")
+    connus = set(nombres) | _nombres_ecrits(texte + "\n" + texte_passages)
     return {"reponse": reponse,
             "complete": bool(rep.get("complete", False)),
             "sources": rep.get("sources") or [],
             "passages": passages,
             "tableau": tdb,
-            "a_verifier": chiffres_non_verifies(reponse, nombres, question)}
+            "a_verifier": chiffres_non_verifies(reponse, connus, question)}
 
 
 def rediger_synthese(client, demande: str, faits) -> Dict:
     """Texte Markdown rédigé à partir du dossier de faits ; les chiffres inconnus sont signalés."""
     syn = _dict(client.generer_json(consigne_synthese(demande, faits)))
     texte = str(syn.get("texte") or "Le dossier ne permet pas de rédiger cette synthèse.")
+    connus = set(faits.nombres) | _nombres_ecrits(faits.en_texte())     # extraits et noms de modèles compris
     return {"titre": str(syn.get("titre") or "Synthèse"),
             "texte": texte,
             "sources": syn.get("sources") or [],
-            "a_verifier": chiffres_non_verifies(texte, faits.nombres, demande)}
+            "a_verifier": chiffres_non_verifies(texte, connus, demande)}
