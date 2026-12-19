@@ -45,7 +45,8 @@ def test_pipeline(tmp_path, monkeypatch, avec_ia):
     monkeypatch.chdir(tmp_path)
     base = str(tmp_path / "t.duckdb")
     assert pipeline.main(["--urls", "https://site.ma", "--objectif", "Suivre le marché", "--mots-cles",
-                          "voiture électrique", "--db", base, "--export-csv"]) == 0
+                          "voiture électrique", "--db", base, "--export-csv",
+                          "--sans-youtube", "--sans-wikipedia"]) == 0     # pas d'appel réseau dans les tests
     con = duckdb.connect(base, read_only=True)
     assert con.execute("SELECT langue, sentiment, methode_sentiment FROM analyse_textes ORDER BY page_id").fetchall() == \
         [("fr", "positif" if avec_ia else "neutre", "ia" if avec_ia else "lexique"), ("fr", None, None)]

@@ -25,6 +25,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 import requests
 
@@ -77,16 +78,44 @@ class ClientGemini(ClientIA):
 
     URL = "https://generativelanguage.googleapis.com/v1beta/models/{modele}:generateContent"
 
-    def __init__(self, cle: str, modele: str = "gemini-flash-latest", intervalle_min_s: float = 4.5):
+    MEMOIRE = Path("data/ia/modele_gemini.json")   # dernier modèle qui a répondu (partagé entre les commandes)
+    MEMOIRE_DUREE_S = 6 * 3600
+
+    def __init__(self, cle: str, modele: str = "gemini-flash-latest", intervalle_min_s: float = 4.5,
+                 memoire=True):
         self.cle = cle
-        # Modèles de secours (surcharge 503, quota 429, modèle retiré 404).
-        self.modeles = list(dict.fromkeys([
-            modele, "gemini-3.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest",
+        # Fichier du dernier modèle qui a répondu ; None : pas de mémoire. Les demandes de l'interface ont
+        # leur propre fichier (tableaux.client_pour_demandes) : elles n'utilisent pas les mêmes modèles.
+        self.memoire = self.MEMOIRE if memoire is True else memoire
+        # Délai d'attente d'une réponse, au-delà on passe au modèle suivant (GEMINI_TIMEOUT dans .env).
+        # 75 s pour la collecte (longues pages) ; les demandes de l'interface utilisent un délai plus court
+        # (tableaux.client_pour_demandes).
+        self.timeout_s = float(os.environ.get("GEMINI_TIMEOUT", "75"))
+        # Modèles de secours (surcharge 503, quota 429, modèle retiré 404). Le dernier modèle qui a répondu
+        # passe en tête : une demande ne réattend pas un modèle qui vient d'échouer.
+        self.modeles = list(dict.fromkeys([m for m in [
+            self._modele_memorise(), modele, "gemini-3.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest",
             "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.1-flash-lite",
-        ]))
+        ] if m]))
         self.intervalle_min_s = intervalle_min_s       # ~13 requêtes/min max (quota gratuit)
         self._dernier_appel = 0.0
         self.nom = f"gemini ({modele})"
+
+    def _modele_memorise(self) -> Optional[str]:
+        try:
+            m = json.loads(Path(self.memoire).read_text(encoding="utf-8"))
+            return m["modele"] if time.time() - m["instant"] < self.MEMOIRE_DUREE_S else None
+        except Exception:
+            return None
+
+    def _memoriser(self, modele: str) -> None:
+        if not self.memoire:
+            return
+        try:
+            Path(self.memoire).parent.mkdir(parents=True, exist_ok=True)
+            Path(self.memoire).write_text(json.dumps({"modele": modele, "instant": time.time()}), encoding="utf-8")
+        except OSError:
+            pass                                    # mémoire facultative (dossier en lecture seule...)
 
     def _attendre_quota(self):
         attente = self.intervalle_min_s - (time.monotonic() - self._dernier_appel)
@@ -115,6 +144,7 @@ class ClientGemini(ClientIA):
                     self.modeles.remove(modele)
                     self.modeles.insert(0, modele)
                     self.nom = f"gemini ({modele})"
+                self._memoriser(modele)
                 return resultat
         raise RuntimeError(f"Gemini indisponible : {derniere_erreur}")
 
@@ -123,7 +153,7 @@ class ClientGemini(ClientIA):
         for tentative in range(2):
             self._attendre_quota()
             try:
-                r = requests.post(self.URL.format(modele=modele), json=corps, timeout=75,
+                r = requests.post(self.URL.format(modele=modele), json=corps, timeout=(10, self.timeout_s),
                                   headers={"x-goog-api-key": self.cle})
             except requests.RequestException as exc:
                 raise _ModeleIndisponible(f"réseau : {exc}")
@@ -206,6 +236,7 @@ Conçois le tableau de données qui répond le mieux à cet objectif.
   type parmi : "texte", "nombre", "date", "booleen".
   Pour un prix, prévois une colonne "nombre" pour le montant ET une colonne "devise" si utile.
   Commence par la colonne qui identifie l'élément (nom, titre, modèle...).
+- Aucune donnée personnelle : pas de nom de personne, de téléphone, d'e-mail ni d'adresse de particulier.
 - "criteres" : une phrase qui dit quels éléments garder (ex : "uniquement des Mercedes C220 de 2016").
 
 Réponds UNIQUEMENT en JSON :
@@ -214,7 +245,7 @@ Réponds UNIQUEMENT en JSON :
     colonnes, vus = [], set()
     for c in brut.get("colonnes", []):
         nom = _nom_colonne(str(c.get("nom", "")))
-        if nom in vus or nom in ("url", "url_source"):
+        if nom in vus or nom in ("url", "url_source", "concurrent") or est_colonne_personnelle(nom):
             continue
         vus.add(nom)
         type_ = str(c.get("type", "texte")).lower()
@@ -259,6 +290,37 @@ def convertir_nombre(valeur: Any) -> Optional[float]:
     except ValueError:
         return None
 
+# --------------------------------------------------------------------------- #
+# Validation des réponses de l'IA
+# --------------------------------------------------------------------------- #
+# Mots qui, dans un nom de colonne, indiquent une donnée personnelle
+COLONNES_PERSONNELLES = {"telephone", "tel", "phone", "email", "mail", "adresse", "cin", "cnie",
+                         "passeport", "iban", "naissance", "prenom"}
+
+DEVISES = {"mad": "MAD", "dh": "MAD", "dhs": "MAD", "dirham": "MAD", "dirhams": "MAD",
+           "€": "EUR", "eur": "EUR", "euro": "EUR", "euros": "EUR",
+           "$": "USD", "usd": "USD", "dollar": "USD", "dollars": "USD",
+           "£": "GBP", "gbp": "GBP"}
+
+
+def est_colonne_personnelle(nom: str) -> bool:
+    """'email_client' ou 'adresse_livraison' -> True ; 'prix' -> False."""
+    return any(mot in COLONNES_PERSONNELLES for mot in nom.split("_"))
+
+
+def normaliser_devise(valeur: Any) -> Optional[str]:
+    """'DH' -> 'MAD', '€' -> 'EUR' : une seule écriture par devise."""
+    if valeur is None:
+        return None
+    texte = str(valeur).strip()
+    return DEVISES.get(texte.lower().rstrip("."), texte.upper()[:10] or None)
+
+
+def concurrent_de(url: str) -> str:
+    """'https://www.ultrapc.ma/150-pc' -> 'ultrapc.ma' : le site d'où vient la ligne."""
+    domaine = urlparse(url).netloc.lower()
+    return domaine[4:] if domaine.startswith("www.") else domaine
+
 
 def extraire_lignes(client: ClientIA, schema: Dict, objectif: str, titre: str, url: str,
                     markdown: str, max_caracteres: int = 40_000) -> List[Dict]:
@@ -292,11 +354,16 @@ Réponds UNIQUEMENT en JSON : {{"elements": [{{...une entrée par élément...}}
             v = el.get(c["nom"])
             if c["type"] == "nombre":
                 v = convertir_nombre(v)
+                if v is not None and v < 0 and "prix" in c["nom"]:
+                    v = None                         # un prix négatif n'a pas de sens
             elif c["type"] == "booleen" and v is not None:
                 v = str(v).lower() in ("true", "1", "oui", "yes", "vrai")
             elif v is not None:
                 v = str(v).strip()[:500] or None
+            if c["nom"].startswith("devise"):
+                v = normaliser_devise(v)
             ligne[c["nom"]] = v
         if any(v not in (None, "") for v in ligne.values()):
+            ligne["concurrent"] = concurrent_de(url)
             lignes.append(ligne)
     return lignes

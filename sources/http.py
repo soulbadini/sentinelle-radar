@@ -92,3 +92,48 @@ class ClientPoli:
                 log.warning("%s : %s, nouvel essai dans %.0f s", hote, derniere_erreur, attente)
                 self._dormir(attente)
         raise SourceIndisponible(f"{hote} : {derniere_erreur}", statut=dernier_statut, corps=dernier_corps)
+
+
+# --------------------------------------------------------------------------- chaîne de certificats incomplète
+# Certains sites (Bourse de Casablanca, par exemple) n'envoient pas leur certificat intermédiaire. Un navigateur
+# le télécharge à l'adresse indiquée dans le certificat du site (« Authority Information Access ») ; Python non,
+# d'où « unable to get local issuer certificate ». On fait comme le navigateur : on télécharge l'intermédiaire
+# et on l'ajoute aux autorités de confiance habituelles (certifi). La vérification reste entière : la chaîne doit
+# toujours remonter à une autorité racine reconnue, sinon la connexion est refusée.
+import re as _re
+import ssl as _ssl
+
+_AIA = _re.compile(rb"https?://[\x21-\x7e]+?\.(?:crt|cer|der|p7c)", _re.I)
+
+
+def adresses_intermediaire(der: bytes) -> list[str]:
+    """Adresses « CA Issuers » trouvées dans un certificat (format DER)."""
+    return list(dict.fromkeys(m.group().decode("ascii") for m in _AIA.finditer(der)))
+
+
+def completer_chaine(hote: str, dossier: str | os.PathLike = "data/certificats", port: int = 443,
+                     lire_certificat=None, telecharger=None) -> str | None:
+    """Fichier d'autorités (certifi + intermédiaire manquant de l'hôte), ou None si impossible.
+
+    lire_certificat, telecharger : remplaçables pour les tests.
+    """
+    import certifi
+    from pathlib import Path
+
+    try:
+        pem = (lire_certificat or (lambda h, p: _ssl.get_server_certificate((h, p), timeout=20)))(hote, port)
+        adresses = adresses_intermediaire(_ssl.PEM_cert_to_DER_cert(pem))
+        if not adresses:
+            log.warning("%s : certificat sans adresse d'intermédiaire, chaîne impossible à compléter", hote)
+            return None
+        brut = (telecharger or (lambda u: requests.get(u, timeout=20).content))(adresses[0])
+        intermediaire = brut.decode("ascii") if brut.lstrip().startswith(b"-----BEGIN") \
+            else _ssl.DER_cert_to_PEM_cert(brut)
+    except (OSError, ValueError, requests.RequestException) as e:
+        log.warning("%s : chaîne de certificats impossible à compléter (%s)", hote, type(e).__name__)
+        return None
+    chemin = Path(dossier) / f"{hote}.pem"
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.write_text(Path(certifi.where()).read_text(encoding="ascii") + "\n" + intermediaire, encoding="ascii")
+    log.info("%s : certificat intermédiaire ajouté (%s)", hote, adresses[0])
+    return str(chemin)
