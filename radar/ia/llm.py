@@ -320,10 +320,6 @@ Réponds UNIQUEMENT en JSON : {{"elements": [{{...une entrée par élément...}}
     for el in elements or []:
         if not isinstance(el, dict):
             continue
-            lignes = []
-    for el in elements or []:
-        if not isinstance(el, dict):
-            continue
         ligne = {}
         for c in schema["colonnes"]:
             v = el.get(c["nom"])
