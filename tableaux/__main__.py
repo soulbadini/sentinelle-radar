@@ -32,9 +32,8 @@ def _ia(fonction: str):
     except (ImportError, AttributeError):
         raise SystemExit(f"La fonction d'IA « {fonction} » (radar/ia/tableaux.py) n'est pas encore disponible. "
                          "En attendant : --exemple, --plan fichier.json, --consigne ou --faits.") from None
-    from radar.ia.llm import charger_env, creer_client
-    charger_env()
-    client = creer_client("auto")
+    from . import client_pour_demandes
+    client = client_pour_demandes()
     if client is None:
         raise SystemExit("Aucune IA disponible (clé Gemini dans .env ou Ollama).")
     return f, client
@@ -95,6 +94,11 @@ def main(argv=None) -> int:
             print(rep.get("reponse"))
             for n in rep.get("a_verifier") or []:
                 print("  ! chiffre à vérifier :", n)
+            from .rag import regrouper_sources
+            sources = [{"numero": i, "titre": p.titre, "url": p.url}
+                       for i, p in enumerate(rep.get("passages") or [], 1)]
+            for nums, titre, url in regrouper_sources(sources, rep.get("sources")) if rep.get("sources") else []:
+                print(f"[{', '.join(map(str, nums))}] {titre} — {url}")
             return 0
         if args.catalogue:
             print(json.dumps(cat.en_dict(), ensure_ascii=False, indent=1, default=str) if args.json
@@ -149,10 +153,9 @@ def _afficher_synthese(f, client, demande, faits) -> int:
     print(syn.get("texte"))
     for n in syn.get("a_verifier") or []:
         print("  ! chiffre à vérifier :", n)
-    cites = {int(n) for n in syn.get("sources") or [] if str(n).isdigit()}
-    for s in faits.sources:
-        if s["numero"] in cites:
-            print(f"[{s['numero']}] {s['titre']} — {s['url']}")
+    from .rag import regrouper_sources
+    for nums, titre, url in regrouper_sources(faits.sources, syn.get("sources")):
+        print(f"[{', '.join(map(str, nums))}] {titre} — {url}")
     return 0
 
 

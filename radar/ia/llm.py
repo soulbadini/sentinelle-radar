@@ -78,16 +78,44 @@ class ClientGemini(ClientIA):
 
     URL = "https://generativelanguage.googleapis.com/v1beta/models/{modele}:generateContent"
 
-    def __init__(self, cle: str, modele: str = "gemini-flash-latest", intervalle_min_s: float = 4.5):
+    MEMOIRE = Path("data/ia/modele_gemini.json")   # dernier modèle qui a répondu (partagé entre les commandes)
+    MEMOIRE_DUREE_S = 6 * 3600
+
+    def __init__(self, cle: str, modele: str = "gemini-flash-latest", intervalle_min_s: float = 4.5,
+                 memoire=True):
         self.cle = cle
-        # Modèles de secours (surcharge 503, quota 429, modèle retiré 404).
-        self.modeles = list(dict.fromkeys([
-            modele, "gemini-3.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest",
+        # Fichier du dernier modèle qui a répondu ; None : pas de mémoire. Les demandes de l'interface ont
+        # leur propre fichier (tableaux.client_pour_demandes) : elles n'utilisent pas les mêmes modèles.
+        self.memoire = self.MEMOIRE if memoire is True else memoire
+        # Délai d'attente d'une réponse, au-delà on passe au modèle suivant (GEMINI_TIMEOUT dans .env).
+        # 75 s pour la collecte (longues pages) ; les demandes de l'interface utilisent un délai plus court
+        # (tableaux.client_pour_demandes).
+        self.timeout_s = float(os.environ.get("GEMINI_TIMEOUT", "75"))
+        # Modèles de secours (surcharge 503, quota 429, modèle retiré 404). Le dernier modèle qui a répondu
+        # passe en tête : une demande ne réattend pas un modèle qui vient d'échouer.
+        self.modeles = list(dict.fromkeys([m for m in [
+            self._modele_memorise(), modele, "gemini-3.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest",
             "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.1-flash-lite",
-        ]))
+        ] if m]))
         self.intervalle_min_s = intervalle_min_s       # ~13 requêtes/min max (quota gratuit)
         self._dernier_appel = 0.0
         self.nom = f"gemini ({modele})"
+
+    def _modele_memorise(self) -> Optional[str]:
+        try:
+            m = json.loads(Path(self.memoire).read_text(encoding="utf-8"))
+            return m["modele"] if time.time() - m["instant"] < self.MEMOIRE_DUREE_S else None
+        except Exception:
+            return None
+
+    def _memoriser(self, modele: str) -> None:
+        if not self.memoire:
+            return
+        try:
+            Path(self.memoire).parent.mkdir(parents=True, exist_ok=True)
+            Path(self.memoire).write_text(json.dumps({"modele": modele, "instant": time.time()}), encoding="utf-8")
+        except OSError:
+            pass                                    # mémoire facultative (dossier en lecture seule...)
 
     def _attendre_quota(self):
         attente = self.intervalle_min_s - (time.monotonic() - self._dernier_appel)
@@ -116,6 +144,7 @@ class ClientGemini(ClientIA):
                     self.modeles.remove(modele)
                     self.modeles.insert(0, modele)
                     self.nom = f"gemini ({modele})"
+                self._memoriser(modele)
                 return resultat
         raise RuntimeError(f"Gemini indisponible : {derniere_erreur}")
 
@@ -124,7 +153,7 @@ class ClientGemini(ClientIA):
         for tentative in range(2):
             self._attendre_quota()
             try:
-                r = requests.post(self.URL.format(modele=modele), json=corps, timeout=75,
+                r = requests.post(self.URL.format(modele=modele), json=corps, timeout=(10, self.timeout_s),
                                   headers={"x-goog-api-key": self.cle})
             except requests.RequestException as exc:
                 raise _ModeleIndisponible(f"réseau : {exc}")
