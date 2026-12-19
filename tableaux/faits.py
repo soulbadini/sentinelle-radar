@@ -167,9 +167,11 @@ def rassembler(source, session_id: int | None = None, demande: str | None = None
         rech = retrouver(source, sid, demande, k=MAX_EXTRAITS, mode=mode, embeddeur=embeddeur)
         f.recherche, f.remarques = rech.mode, rech.remarques
         sec = []
+        from .reponses import nombres_du_texte
         for i, p in enumerate(rech.passages, 1):
             sec.append(f"[{i}] {p.titre} ({p.url}) : {p.texte}")
             f.sources.append({"numero": i, "titre": p.titre, "url": p.url})
+            f.nombres.update(round(v, 2) for _, v in nombres_du_texte(p.texte))   # chiffres cités des pages
         f.sections[f"Passages retrouvés pour la demande (recherche {rech.mode}, à citer par leur numéro)"] = sec
         return f
 

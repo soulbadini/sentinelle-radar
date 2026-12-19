@@ -21,7 +21,8 @@ from typing import Any, Dict
 from tableaux import consigne_ia, generer, verifier
 from tableaux.rag import passages_en_texte, retrouver
 from tableaux.reponses import (TYPES_DEMANDE, chiffres_non_verifies, classer_sans_ia, consigne_classement,
-                               consigne_question, consigne_reponse, consigne_synthese, resultats_en_texte)
+                               consigne_question, consigne_reponse, consigne_synthese, nombres_des_passages,
+                               resultats_en_texte)
 
 log = logging.getLogger(__name__)
 
@@ -71,12 +72,13 @@ def repondre_question(client, question: str, catalogue, source) -> Dict:
         passages = []
     rep = _dict(client.generer_json(consigne_reponse(question, texte, passages_en_texte(passages))))
     reponse = str(rep.get("reponse") or "Je n'ai pas pu formuler de réponse à partir des données.")
+    connus = nombres | nombres_des_passages(passages)      # un chiffre repris d'un passage n'est pas inventé
     return {"reponse": reponse,
             "complete": bool(rep.get("complete", False)),
             "sources": rep.get("sources") or [],
             "passages": passages,
             "tableau": tdb,
-            "a_verifier": chiffres_non_verifies(reponse, nombres, question)}
+            "a_verifier": chiffres_non_verifies(reponse, connus, question)}
 
 
 def rediger_synthese(client, demande: str, faits) -> Dict:

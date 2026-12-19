@@ -145,7 +145,9 @@ Règles :
 - cite les extraits par leur numéro entre crochets, ex. [2], quand tu t'appuies sur eux ;
 - si le dossier ne permet pas de traiter une partie de la demande, dis-le dans la section concernée ;
 - structure le texte en Markdown (titres ##, listes), 150 à 500 mots, en français ;
-- pour une analyse SWOT : sections Forces, Faiblesses, Opportunités, Menaces.
+- pour une analyse SWOT : sections Forces, Faiblesses, Opportunités, Menaces. Les autres concurrents cités
+  (part de voix), le sentiment et les tendances (mots-clés, séries datées) du dossier nourrissent les
+  Opportunités et les Menaces : ne laisse une section vide que si le dossier n'a vraiment rien.
 
 Réponds UNIQUEMENT en JSON : {{"titre": "...", "texte": "... (Markdown)", "sources": [numéros cités]}}"""
 
@@ -164,6 +166,12 @@ def nombres_du_texte(texte: str) -> list[tuple[str, float]]:
         except ValueError:
             continue
     return trouves
+
+
+def nombres_des_passages(passages) -> set[float]:
+    """Nombres écrits dans des passages de pages (RAG) : « 24 à 48 h », « 0 % sur 12 mois »… Une réponse qui
+    les reprend ne les invente pas."""
+    return {round(v, 2) for p in passages or [] for _, v in nombres_du_texte(getattr(p, "texte", str(p)))}
 
 
 def chiffres_non_verifies(texte: str, nombres_connus: set[float], ignorer: str = "") -> list[str]:

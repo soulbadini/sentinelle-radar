@@ -176,10 +176,12 @@ def afficher_reponse(reponse: dict, st) -> None:
     st.markdown(reponse.get("reponse") or "_Pas de réponse._")
     if reponse.get("a_verifier"):
         st.warning("Chiffres absents des données calculées, à vérifier : " + ", ".join(reponse["a_verifier"]))
-    cites = {int(n) for n in reponse.get("sources") or [] if str(n).isdigit()}
-    passages = [(i, p) for i, p in enumerate(reponse.get("passages") or [], 1) if i in cites]
-    if passages:
-        st.markdown("**Sources**\n\n" + "\n".join(f"{i}. [{p.titre}]({p.url})" for i, p in passages))
+    from .rag import regrouper_sources
+    sources = [{"numero": i, "titre": p.titre, "url": p.url} for i, p in enumerate(reponse.get("passages") or [], 1)]
+    groupes = regrouper_sources(sources, reponse.get("sources"))
+    if groupes and reponse.get("sources"):
+        st.markdown("**Sources**\n\n" + "\n".join(
+            f"- [{', '.join(map(str, n))}] [{titre}]({url})" for n, titre, url in groupes))
     if reponse.get("tableau") is not None:
         with st.expander("Données utilisées pour répondre"):
             afficher(reponse["tableau"], st, par_ligne=1)
@@ -191,7 +193,8 @@ def afficher_synthese(synthese: dict, faits, st) -> None:
     st.markdown(synthese.get("texte") or "_Pas de texte._")
     if synthese.get("a_verifier"):
         st.warning("Chiffres absents du dossier de faits, à vérifier : " + ", ".join(synthese["a_verifier"]))
-    cites = {int(n) for n in synthese.get("sources") or [] if str(n).isdigit()}
-    sources = [s for s in faits.sources if s["numero"] in cites] or faits.sources
-    if sources:
-        st.markdown("**Sources**\n\n" + "\n".join(f"{s['numero']}. [{s['titre']}]({s['url']})" for s in sources))
+    from .rag import regrouper_sources
+    groupes = regrouper_sources(faits.sources, synthese.get("sources"))
+    if groupes:
+        st.markdown("**Sources**\n\n" + "\n".join(
+            f"- [{', '.join(map(str, n))}] [{titre}]({url})" for n, titre, url in groupes))

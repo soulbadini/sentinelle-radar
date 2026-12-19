@@ -32,7 +32,8 @@ TAILLE_PASSAGE = 150         # mots
 CHEVAUCHEMENT = 30           # mots repris du passage précédent (une idée coupée en deux reste trouvable)
 K1, B = 1.5, 0.75            # BM25, mêmes valeurs que radar/traitement/relevance.py
 RRF_K = 60                   # fusion des classements : 1 / (60 + rang)
-MAX_PAR_PAGE = 2             # passages d'une même page dans une réponse (variété des sources)
+MAX_PAR_PAGE = 2             # passages d'une même page dans une réponse (variété des sources) ; les adresses
+                             # qui ne diffèrent que par ?order=, ?page=… comptent comme une seule page
 SEUIL_QUASI_DOUBLON = 0.6    # part de mots communs au-delà de laquelle deux passages disent la même chose
 DOSSIER_RAG = Path("data/rag")
 
@@ -69,6 +70,24 @@ def decouper(texte: str, taille: int = TAILLE_PASSAGE, chevauchement: int = CHEV
 
 def _adresse(url: str) -> str:
     return re.sub(r"^https?://(www\.)?", "", (url or "").strip().lower()).rstrip("/")
+
+
+def page_de_base(url: str) -> str:
+    """Adresse sans paramètres : ultrapc.ma/15-pc-gamer?page=3 et ?order=… sont la même page."""
+    return _adresse(url).split("?")[0].split("#")[0].rstrip("/")
+
+
+def regrouper_sources(sources: list[dict], cites=None) -> list[tuple[list[int], str, str]]:
+    """Sources numérotées regroupées par page : [([1, 2], titre, url), …] au lieu d'une ligne par passage.
+    `sources` : [{"numero", "titre", "url"}] ; `cites` : numéros à garder (tous si None ou vide)."""
+    cites = {int(n) for n in cites or [] if str(n).isdigit()}
+    groupes: dict[str, list] = {}
+    for s in sources:
+        if cites and s["numero"] not in cites:
+            continue
+        g = groupes.setdefault(page_de_base(s["url"]), [[], s["titre"], s["url"]])
+        g[0].append(s["numero"])
+    return [tuple(g) for g in groupes.values()]
 
 
 def passages_etude(source, session_id: int) -> list[Passage]:
@@ -359,13 +378,13 @@ def retrouver(source, session_id: int, demande: str, k: int = 8, mode: str | Non
 
     choisis, par_page, mots_choisis = [], Counter(), []
     for cle, score in retenus:
-        if cle not in par_cle or par_page[par_cle[cle].page_id] >= MAX_PAR_PAGE:
+        if cle not in par_cle or par_page[page_de_base(par_cle[cle].url)] >= MAX_PAR_PAGE:
             continue                                    # page en double écartée, ou déjà assez citée
         mots = set(jetons(par_cle[cle].texte))
         if any(len(mots & m) / (len(mots | m) or 1) >= SEUIL_QUASI_DOUBLON for m in mots_choisis):
             continue                                    # même texte sur une autre adresse (page triée, paginée)
         mots_choisis.append(mots)
-        par_page[par_cle[cle].page_id] += 1
+        par_page[page_de_base(par_cle[cle].url)] += 1
         choisis.append(Passage(**{**asdict(par_cle[cle]), "score": round(float(score), 4)}))
         if len(choisis) == k:
             break

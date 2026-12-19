@@ -185,7 +185,9 @@ def rediger_synthese(client, demande, faits) -> dict:
 - Pour tester sans l'interface : `python -m tableaux --demande / --question / --synthese "..."`.
 
 **Nada (`app/app.py`)** : une zone de saisie unique dans les résultats d'une étude (« Que voulez-vous
-savoir ou voir ? »), puis selon `classer_demande(...)` :
+savoir ou voir ? »). Créer le client avec `tableaux.client_pour_demandes()` : délai d'attente court
+(`GEMINI_TIMEOUT_DEMANDES`, 30 s) et modèle rapide en tête (`GEMINI_MODEL_DEMANDES`) ; afficher un
+`st.spinner("L'IA prépare la réponse…")` pendant l'appel. Puis selon `classer_demande(...)` :
 - `tableau` → `afficher(tdb, st)` ; bouton « Télécharger » avec `en_html(tdb)` ;
 - `question` → `afficher_reponse(rep, st)` (phrase, chiffres à vérifier, données utilisées) ;
 - `synthese` → `afficher_synthese(syn, faits, st)` (texte, chiffres à vérifier, sources) ; bouton
