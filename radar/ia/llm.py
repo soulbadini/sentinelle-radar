@@ -25,6 +25,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 import requests
 
@@ -206,6 +207,7 @@ Conçois le tableau de données qui répond le mieux à cet objectif.
   type parmi : "texte", "nombre", "date", "booleen".
   Pour un prix, prévois une colonne "nombre" pour le montant ET une colonne "devise" si utile.
   Commence par la colonne qui identifie l'élément (nom, titre, modèle...).
+- Aucune donnée personnelle : pas de nom de personne, de téléphone, d'e-mail ni d'adresse de particulier.
 - "criteres" : une phrase qui dit quels éléments garder (ex : "uniquement des Mercedes C220 de 2016").
 
 Réponds UNIQUEMENT en JSON :
@@ -214,7 +216,7 @@ Réponds UNIQUEMENT en JSON :
     colonnes, vus = [], set()
     for c in brut.get("colonnes", []):
         nom = _nom_colonne(str(c.get("nom", "")))
-        if nom in vus or nom in ("url", "url_source"):
+        if nom in vus or nom in ("url", "url_source", "concurrent") or est_colonne_personnelle(nom):
             continue
         vus.add(nom)
         type_ = str(c.get("type", "texte")).lower()
@@ -259,6 +261,37 @@ def convertir_nombre(valeur: Any) -> Optional[float]:
     except ValueError:
         return None
 
+# --------------------------------------------------------------------------- #
+# Validation des réponses de l'IA
+# --------------------------------------------------------------------------- #
+# Mots qui, dans un nom de colonne, indiquent une donnée personnelle
+COLONNES_PERSONNELLES = {"telephone", "tel", "phone", "email", "mail", "adresse", "cin", "cnie",
+                         "passeport", "iban", "naissance", "prenom"}
+
+DEVISES = {"mad": "MAD", "dh": "MAD", "dhs": "MAD", "dirham": "MAD", "dirhams": "MAD",
+           "€": "EUR", "eur": "EUR", "euro": "EUR", "euros": "EUR",
+           "$": "USD", "usd": "USD", "dollar": "USD", "dollars": "USD",
+           "£": "GBP", "gbp": "GBP"}
+
+
+def est_colonne_personnelle(nom: str) -> bool:
+    """'email_client' ou 'adresse_livraison' -> True ; 'prix' -> False."""
+    return any(mot in COLONNES_PERSONNELLES for mot in nom.split("_"))
+
+
+def normaliser_devise(valeur: Any) -> Optional[str]:
+    """'DH' -> 'MAD', '€' -> 'EUR' : une seule écriture par devise."""
+    if valeur is None:
+        return None
+    texte = str(valeur).strip()
+    return DEVISES.get(texte.lower().rstrip("."), texte.upper()[:10] or None)
+
+
+def concurrent_de(url: str) -> str:
+    """'https://www.ultrapc.ma/150-pc' -> 'ultrapc.ma' : le site d'où vient la ligne."""
+    domaine = urlparse(url).netloc.lower()
+    return domaine[4:] if domaine.startswith("www.") else domaine
+
 
 def extraire_lignes(client: ClientIA, schema: Dict, objectif: str, titre: str, url: str,
                     markdown: str, max_caracteres: int = 40_000) -> List[Dict]:
@@ -287,16 +320,25 @@ Réponds UNIQUEMENT en JSON : {{"elements": [{{...une entrée par élément...}}
     for el in elements or []:
         if not isinstance(el, dict):
             continue
+            lignes = []
+    for el in elements or []:
+        if not isinstance(el, dict):
+            continue
         ligne = {}
         for c in schema["colonnes"]:
             v = el.get(c["nom"])
             if c["type"] == "nombre":
                 v = convertir_nombre(v)
+                if v is not None and v < 0 and "prix" in c["nom"]:
+                    v = None                         # un prix négatif n'a pas de sens
             elif c["type"] == "booleen" and v is not None:
                 v = str(v).lower() in ("true", "1", "oui", "yes", "vrai")
             elif v is not None:
                 v = str(v).strip()[:500] or None
+            if c["nom"].startswith("devise"):
+                v = normaliser_devise(v)
             ligne[c["nom"]] = v
         if any(v not in (None, "") for v in ligne.values()):
+            ligne["concurrent"] = concurrent_de(url)
             lignes.append(ligne)
     return lignes
