@@ -73,8 +73,28 @@ def _adresse(url: str) -> str:
 
 
 def page_de_base(url: str) -> str:
-    """Adresse sans paramètres : ultrapc.ma/15-pc-gamer?page=3 et ?order=… sont la même page."""
-    return _adresse(url).split("?")[0].split("#")[0].rstrip("/")
+    """Adresse sans paramètres : ultrapc.ma/15-pc-gamer?page=3 et ?order=… sont la même page. Seule exception :
+    « rapport.pdf#page=12 » garde sa page, pour qu'un long document puisse être cité à plusieurs pages."""
+    adresse = _adresse(url)
+    page_pdf = re.search(r"#page=\d+$", adresse)
+    return adresse.split("?")[0].split("#")[0].rstrip("/") + (page_pdf.group(0) if page_pdf else "")
+
+
+_PAGE_PDF = re.compile(r"^## Page (\d+)\s*$", re.M)
+
+
+def est_pdf(url: str) -> bool:
+    u = (url or "").lower().split("?")[0].split("#")[0]
+    return u.endswith(".pdf") or u.startswith("document://")
+
+
+def morceaux(texte: str, url: str = "") -> list[tuple[int | None, str]]:
+    """Passages d'une page : [(numéro de page du PDF ou None, texte)]. Un document PDF (sources/documents.py)
+    est découpé page par page, pour citer « Rapport annuel, p. 12 »."""
+    if not (est_pdf(url) and _PAGE_PDF.search(texte or "")):
+        return [(None, m) for m in decouper(texte)]
+    parties = _PAGE_PDF.split(texte)                       # [en-tête, "1", texte p. 1, "2", texte p. 2, …]
+    return [(int(n), m) for n, corps in zip(parties[1::2], parties[2::2]) for m in decouper(corps)]
 
 
 def regrouper_sources(sources: list[dict], cites=None) -> list[tuple[list[int], str, str]]:
@@ -106,13 +126,15 @@ def passages_etude(source, session_id: int) -> list[Passage]:
             continue
         adresses.add(adresse)
         textes.add(empreinte)
-        for i, morceau in enumerate(decouper(str(r.contenu_markdown))):
+        titre, url = str(r.titre or r.domaine or ""), str(r.url_source or "")
+        for i, (page, morceau) in enumerate(morceaux(str(r.contenu_markdown), url)):
             cle_texte = " ".join(jetons(morceau)[:40])            # même début : même passage
             if cle_texte in vus:
                 continue
             vus.add(cle_texte)
-            passages.append(Passage(f"{int(r.id)}:{i}", int(r.id), str(r.titre or r.domaine or ""),
-                                    str(r.url_source or ""), str(r.domaine or ""), float(r.score), morceau))
+            passages.append(Passage(f"{int(r.id)}:{i}", int(r.id),
+                                    titre + (f", p. {page}" if page else ""), url + (f"#page={page}" if page else ""),
+                                    str(r.domaine or ""), float(r.score), morceau))
     return passages
 
 

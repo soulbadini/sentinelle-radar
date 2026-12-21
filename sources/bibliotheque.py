@@ -202,17 +202,18 @@ class Bibliotheque:
 @dataclass
 class Selection:
     """Sources de la bibliothèque rangées par usage dans le pipeline."""
-    urls_crawl: list[str] = field(default_factory=list)          # sites et PDF : URL de départ du crawler
+    urls_crawl: list[str] = field(default_factory=list)          # sites : URL de départ du crawler
+    pdfs: list[str] = field(default_factory=list)                # PDF : lus par sources/documents.py
     perimetres: dict[str, dict] = field(default_factory=dict)    # url -> {"perimetre", "motif"} pour le crawler
     flux: list[dict] = field(default_factory=list)               # flux RSS, au format de sources.rss.chercher
     liens_youtube: list[str] = field(default_factory=list)
     liens_wikipedia: list[str] = field(default_factory=list)
 
     def __bool__(self) -> bool:
-        return bool(self.urls_crawl or self.flux or self.liens_youtube or self.liens_wikipedia)
+        return bool(self.urls_crawl or self.pdfs or self.flux or self.liens_youtube or self.liens_wikipedia)
 
     def resume(self) -> str:
-        return (f"{len(self.urls_crawl)} site(s) ou PDF, {len(self.flux)} flux RSS, "
+        return (f"{len(self.urls_crawl)} site(s), {len(self.pdfs)} PDF, {len(self.flux)} flux RSS, "
                 f"{len(self.liens_youtube)} lien(s) YouTube, {len(self.liens_wikipedia)} article(s) Wikipédia")
 
 
@@ -221,9 +222,11 @@ def selection(sources: list[SourceUtilisateur], inclure_inaccessibles: bool = Fa
     for s in sources:
         if s.etat == "inaccessible" and not inclure_inaccessibles:
             continue
-        if s.type in ("site", "pdf"):
+        if s.type == "site":
             sel.urls_crawl.append(s.url)
             sel.perimetres[s.url] = {"perimetre": s.perimetre, "motif": s.motif}
+        elif s.type == "pdf":                    # le navigateur ne lit pas un PDF : sources/documents.py
+            sel.pdfs.append(s.url)
         elif s.type == "rss":
             sel.flux.append({"nom": s.nom or s.domaine, "url": s.url, "langue": None, "origine": "utilisateur"})
         elif s.type.startswith("youtube"):
