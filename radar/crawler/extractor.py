@@ -40,6 +40,7 @@ RE_CLASSES_BRUIT = re.compile(
 class Lien:
     url: str
     texte: str
+    dans_contenu: bool = False      # dans la zone principale (pas menu, barre latérale, pied)
 
 
 # --------------------------------------------------------------------------- #
@@ -167,7 +168,8 @@ def html_vers_markdown(html: str, url: str) -> Tuple[str, str, List[Lien]]:
 
     Retourne (titre, markdown_nettoyé, liens). Les liens sont extraits AVANT le
     nettoyage, car les menus (supprimés ensuite) contiennent souvent les liens
-    les plus utiles (ex : "Tarifs", "Pricing").
+    les plus utiles (ex : "Tarifs", "Pricing"). `Lien.dans_contenu` dit si le lien
+    est aussi dans la zone principale : produits d'une liste, articles, pagination.
     """
     soup = BeautifulSoup(html, "lxml")
     titre = extraire_titre(soup)
@@ -175,6 +177,9 @@ def html_vers_markdown(html: str, url: str) -> Tuple[str, str, List[Lien]]:
 
     _nettoyer_dom(soup)
     zone = _zone_principale(soup)
+    du_contenu = {normaliser_url(urljoin(url, a["href"].strip())) for a in zone.find_all("a", href=True)}
+    for lien in liens:
+        lien.dans_contenu = lien.url in du_contenu
     md = markdownify(
         str(zone),
         heading_style="ATX",

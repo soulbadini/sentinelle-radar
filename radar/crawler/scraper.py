@@ -30,7 +30,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 from urllib.robotparser import RobotFileParser
 
 import requests
@@ -45,9 +45,51 @@ from radar.config import (
 )
 from radar.crawler.extractor import domaine_de, est_lien_interne, html_vers_markdown, normaliser_url
 from radar.traitement.nettoyage import masquer_contacts
+from radar.traitement.notions import POIDS_TRADUCTION
 from radar.traitement.relevance import ScoreurPertinence
 
 log = logging.getLogger(__name__)
+
+# --------------------------------------------------------------------------- #
+# Filtre de liens
+# --------------------------------------------------------------------------- #
+# Une page qui parle du sujet transmet une partie de sa pertinence aux liens de son CONTENU :
+# sur une liste de produits, les liens s'appellent « HP 250 G9 », jamais « PC portable ».
+# Les menus et barres latérales (autres catégories, tarifs, connexion) ne reçoivent rien.
+SCORE_HERITE = 0.5           # lien du contenu sans mot-clé, page pertinente : suivi après les liens à mot-clé
+SCORE_MENU_PROCHE = 0.25     # lien de menu seulement proche du sujet (« Fiction » pour des romans policiers) :
+                             # suivi après le contenu, s'il reste de la place
+SCORE_PAGINATION = 5.0       # « Suivant », « 2 », ?page=2 d'une page pertinente : suivi en premier
+                             # (une page de liste contient beaucoup de produits d'un coup)
+# Liens qui ne mènent jamais à du contenu : ils prendraient la place des bonnes pages.
+RE_LIEN_INUTILE = re.compile(
+    r"panier|cart\b|basket|checkout|commande|login|logout|connexion|deconnexion|sign-?in|sign-?up|register|"
+    r"inscription|mon-?compte|my-?account|\baccount\b|wishlist|favoris|compare\b|comparateur|"
+    r"\bcgv\b|\bcgu\b|conditions-generales|terms|mentions-legales|privacy|confidentialite|cookies?\b|"
+    r"newsletter|password|mot-de-passe|\bshare\b|partager|imprimer|print\b", re.I)
+PARAMS_DOUBLONS = {"sort", "order", "orderby", "tri", "dir", "direction", "limit", "view", "display", "mode",
+                   "lang", "currency", "devise"}      # même contenu, autre ordre ou autre affichage
+RE_PAGINATION_URL = re.compile(r"[?&](?:page|p|pg|paged|start|offset)=\d+|/page[/-]?\d+|[/_-]p(?:age)?-?\d+(?:\.html?)?$",
+                               re.I)
+TEXTES_PAGINATION = {"suivant", "suivante", "page suivante", "next", "next page", "plus", "voir plus",
+                     "load more", "›", "»", ">", ">>", "→"}
+
+
+TEXTES_INUTILES = {"panier", "mon panier", "mon compte", "connexion", "se connecter", "s'inscrire", "inscription",
+                   "déconnexion", "login", "log in", "sign in", "sign up", "register", "cart", "my account"}
+
+
+def est_lien_inutile(url: str, texte: str) -> bool:
+    """Seule l'adresse est testée par motif : un produit peut s'appeler « Imprimante Print+ »."""
+    p = urlparse(url)
+    if RE_LIEN_INUTILE.search(p.path) or (texte or "").strip().lower() in TEXTES_INUTILES:
+        return True
+    return any(cle.lower() in PARAMS_DOUBLONS for cle, _ in parse_qsl(p.query))
+
+
+def est_pagination(url: str, texte: str) -> bool:
+    texte = (texte or "").strip().lower()
+    return texte in TEXTES_PAGINATION or texte.isdigit() or bool(RE_PAGINATION_URL.search(url))
 
 
 # --------------------------------------------------------------------------- #
@@ -371,7 +413,9 @@ class Crawler:
                     vus.add(page.url_source)   # URL finale après redirection
 
                     if profondeur < self.cfg.profondeur_max:
-                        self._ajouter_liens(file, compteur, vus, liens, domaine, profondeur + 1)
+                        # L'adresse fournie compte comme pertinente : l'utilisateur l'a choisie.
+                        pertinente = profondeur == 0 or self._page_pertinente(titre, markdown)
+                        self._ajouter_liens(file, compteur, vus, liens, domaine, profondeur + 1, pertinente)
 
                 pages.append(page)
                 log.info("[%s] p=%d | %s | %s | %d mots", domaine, profondeur, res.statut,
@@ -383,24 +427,78 @@ class Crawler:
         log.info("=== Fin du site %s : %d page(s) ===", domaine, len(pages))
         return pages
 
-    def _ajouter_liens(self, file, compteur, vus, liens, domaine, profondeur):
-        """Ajoute à la file les liens internes jugés pertinents."""
-        internes = [l for l in liens if est_lien_interne(l.url, domaine)]
-        # Jetons présents dans plus de la moitié des liens de la page : non discriminants.
+    def _page_pertinente(self, titre: str, markdown: str) -> bool:
+        """La page cite au moins un mot-clé (sous une de ses formes) ; sans mot-clé, toute page compte."""
+        if not any(n.ouvre for n in self.scoreur.notions):
+            return True
+        return bool(self.scoreur.compter_mots_cles(f"{titre}\n{markdown}"))
+
+    def _jetons_trop_frequents(self, internes) -> frozenset:
+        """Jetons présents dans plus de la moitié des liens (ex : « catalogue », « html ») : ils ne
+        départagent rien. Jamais ceux des mots-clés ni de l'objectif : sur une page de PC portables,
+        « portable » est dans presque tous les liens, et c'est justement le sujet."""
+        if len(internes) < 6:
+            return frozenset()
         frequences = Counter(j for l in internes for j in self.scoreur.jetons_lien(l.url, l.texte))
-        ignorer = frozenset(j for j, n in frequences.items()
-                            if len(internes) >= 6 and n > 0.5 * len(internes))
+        du_sujet = [fj for n in self.scoreur.notions for f in n.formes for fj in f.jetons]
+        return frozenset(j for j, n in frequences.items()
+                         if n > 0.5 * len(internes) and not any(j & fj for fj in du_sujet))
+
+    def _menu_cite_le_sujet(self, lien, frequents) -> bool:
+        """Le lien de menu contient un mot-clé (ou sa traduction) ou un mot écrit dans l'objectif.
+
+        Les synonymes proposés par l'IA ne suffisent pas, ni un mot présent dans plus de la moitié
+        des liens du menu (« books » dans toutes les adresses d'une librairie).
+        """
+        racines = {r for j in self.scoreur.jetons_lien(lien.url, lien.texte) - frequents for r in j}
+        return any(all(j & racines for j in f.jetons)
+                   for n in self.scoreur.notions
+                   for f in (n.formes if n.mot_cle else n.formes[:1])     # objectif : le mot écrit seulement
+                   if f.poids >= POIDS_TRADUCTION)
+
+    def _ajouter_liens(self, file, compteur, vus, liens, domaine, profondeur, page_pertinente=False):
+        """Ajoute à la file les liens internes à suivre, les plus pertinents d'abord.
+
+        1. pagination d'une page pertinente (SCORE_PAGINATION) ;
+        2. lien qui cite le sujet, même dans un menu (score_lien_min) ;
+        3. autres liens du contenu d'une page pertinente (SCORE_HERITE) ;
+        4. lien de menu seulement proche du sujet, par un synonyme (SCORE_MENU_PROCHE) ;
+        - autres liens de menu : écartés ;
+        - panier, connexion, conditions générales, tris et affichages en double : jamais suivis.
+        """
+        internes = [l for l in liens if est_lien_interne(l.url, domaine)]
+        ignorer = self._jetons_trop_frequents(internes)
         if ignorer:
-            log.debug("Jetons ignorés (trop fréquents) : %s", sorted(ignorer))
-        ajoutes = 0
+            log.debug("Jetons ignorés (trop fréquents) : %s", sorted(ignorer, key=str))
+        menus = [l for l in internes if not l.dans_contenu]
+        freq_menu = Counter(j for l in menus for j in self.scoreur.jetons_lien(l.url, l.texte))
+        frequents_menu = frozenset(j for j, n in freq_menu.items() if len(menus) >= 6 and n > 0.5 * len(menus))
+        compte = Counter()
         for lien in internes:
             if lien.url in vus:
                 continue
-            score = self.scoreur.score_lien(lien.url, lien.texte, ignorer)
-            if score < self.cfg.score_lien_min and not self.cfg.suivre_tous_liens:
+            if est_lien_inutile(lien.url, lien.texte) and not self.cfg.suivre_tous_liens:
+                compte["inutiles"] += 1
+                continue
+            hors_sujet = ignorer if lien.dans_contenu else ignorer | frequents_menu
+            score = self.scoreur.score_lien(lien.url, lien.texte, hors_sujet)
+            if page_pertinente and est_pagination(lien.url, lien.texte):
+                score = max(score, SCORE_PAGINATION)
+                compte["pagination"] += 1
+            elif score >= self.cfg.score_lien_min:
+                if lien.dans_contenu or self._menu_cite_le_sujet(lien, frequents_menu):
+                    compte["mot-clé"] += 1
+                else:
+                    score = SCORE_MENU_PROCHE
+                    compte["menu proche du sujet"] += 1
+            elif (page_pertinente and lien.dans_contenu) or self.cfg.suivre_tous_liens:
+                score = max(score, SCORE_HERITE)
+                compte["contenu d'une page pertinente"] += 1
+            else:
+                compte["écartés"] += 1
                 continue
             vus.add(lien.url)
             # À score égal, on préfère les pages moins profondes.
             heapq.heappush(file, (-(score - 0.1 * profondeur), next(compteur), lien.url, profondeur))
-            ajoutes += 1
-        log.debug("%d lien(s) pertinent(s) ajouté(s) (profondeur %d)", ajoutes, profondeur)
+        log.info("Liens suivis (profondeur %d) : %s", profondeur,
+                 ", ".join(f"{n} {raison}" for raison, n in compte.items()) or "aucun")
