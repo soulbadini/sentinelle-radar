@@ -12,6 +12,7 @@ markdownify==1.2.4
 snowballstemmer==3.2.1
 langdetect==1.0.9           # langue des pages, hors ligne
 requests==2.34.2            # robots.txt + appel optionnel à Ollama (local)
+pypdf==6.17.0               # documents PDF : texte extrait sans navigateur (sources/documents.py)
 pyyaml>=6.0               # registre des flux RSS (sources/)
 pytest>=8.0                 # tests (python -m pytest)
 

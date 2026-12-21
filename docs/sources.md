@@ -117,9 +117,36 @@ Dans le pipeline :
 | `--mes-sources presse,informatique` | Ajoute les sources de ces étiquettes. |
 | `--uniquement-mes-sources` | Seulement les URL fournies et la bibliothèque : ni sites proposés par l'IA, ni presse automatique, ni recherche YouTube ou Wikipédia par mot-clé. |
 
-Sites et PDF deviennent des URL de départ du crawler ; les flux RSS fournissent leurs articles récents qui citent
+Les sites deviennent des URL de départ du crawler ; les PDF sont lus par `sources/documents.py` ; les flux RSS fournissent leurs articles récents qui citent
 un mot-clé ; les chaînes et vidéos YouTube sont lues sans recherche (2 unités de quota par chaîne au lieu de 100) ;
 les articles Wikipédia donnent leur introduction et leurs pages vues.
+
+## Documents PDF (`sources/documents.py`)
+
+Rapports annuels, études de marché, catalogues : un navigateur ne lit pas le texte d'un PDF (il le télécharge),
+et le crawler ignore les liens `.pdf`. Ils sont donc lus ici, sans navigateur, avec **pypdf**.
+
+| Origine | Comment |
+|---|---|
+| PDF de la bibliothèque (type « Document PDF ») | Téléchargé avec `--mes-sources`, par le client poli des sources. |
+| Fichiers de l'utilisateur | `--documents rapport.pdf etudes/` ; `--documents` seul lit `data/documents/` (non versionné). |
+
+Chaque PDF devient **une page de l'étude** (moteur `document-pdf`), son texte rangé par page du document
+(`## Page 12`). Il suit le chemin des autres pages : nettoyage, pertinence, stockage, extraction en tableau,
+dossier de faits et RAG. Le RAG le découpe page par page et cite « Rapport annuel 2025, p. 12 »
+(adresse `…pdf#page=12`, qui ouvre le PDF à cette page) ; deux passages au plus par page du document.
+
+Garde-fous : 20 Mo et 30 pages lues au plus par document (`PDF_MAX_MO`, `PDF_MAX_PAGES`), e-mails et téléphones
+masqués, seul le nom du fichier apparaît dans les journaux. Un PDF protégé par un mot de passe ou **scanné**
+(images sans texte, pas de reconnaissance de caractères) est signalé et ignoré.
+
+```powershell
+docker compose exec radar python -m sources.documents data/documents --texte     # tester la lecture
+docker compose exec radar python -m radar.main --objectif "…" --mots-cles "…" --documents
+```
+
+Les PDF **trouvés pendant le crawl** (lien « Rapport annuel (PDF) » sur le site d'un concurrent) sont encore
+ignorés par le crawler : à lui de les transmettre à `sources.documents.collecter(urls=…)` (Youssef).
 
 ## Données boursières à la demande (`sources/finance.py`)
 
