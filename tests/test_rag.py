@@ -239,3 +239,37 @@ def test_dossier_de_faits_avec_passages_de_la_demande(etude):
     assert "[1] Page" in texte and "livraison" in texte and faits.sources[0]["numero"] == 1
     assert "PASSAGES DES PAGES COLLECTÉES" in consigne_reponse("q", "r", "[1] x") and \
         "PASSAGES" not in consigne_reponse("q", "r")
+
+
+# --------------------------------------------------------------------------- sources et chiffres des passages
+def test_pages_de_tri_comptent_comme_une_seule_page(monkeypatch, tmp_path):
+    from tableaux import rag
+    variantes = [rag.Passage(f"{40 + i}:{j}", 40 + i, "UltraPC", f"https://www.ultrapc.ma/15-pc?{q}", "ultrapc.ma",
+                             80.0, f"livraison {mot} {j}")
+                 for i, q in enumerate(["order=asc&page=3", "page=3", "order=desc&page=3"])
+                 for j, mot in enumerate(["colis suivi", "retrait magasin", "crédit mois"])]
+    autre = rag.Passage("50:0", 50, "Iris", "https://iris.ma", "iris.ma", 70.0, "livraison en trois jours ouvrés")
+    monkeypatch.setattr(rag, "passages_etude", lambda s, i: variantes + [autre])
+    rech = rag.retrouver(None, 1, "livraison", k=6, mode="bm25", racine=tmp_path)
+    assert sum(p.titre == "UltraPC" for p in rech.passages) == 2 and rech.passages[-1].titre == "Iris"
+
+
+def test_sources_regroupees_par_page():
+    from tableaux.rag import page_de_base, regrouper_sources
+    assert page_de_base("https://www.ultrapc.ma/15-pc?order=asc&page=3") == "ultrapc.ma/15-pc"
+    sources = [{"numero": 1, "titre": "UltraPC", "url": "https://ultrapc.ma/15-pc?page=3"},
+               {"numero": 2, "titre": "UltraPC", "url": "https://www.ultrapc.ma/15-pc?order=desc"},
+               {"numero": 3, "titre": "Accueil", "url": "https://ultrapc.ma/"},
+               {"numero": 4, "titre": "Iris", "url": "https://iris.ma/x"}]
+    assert regrouper_sources(sources, [1, 2, 4]) == [([1, 2], "UltraPC", "https://ultrapc.ma/15-pc?page=3"),
+                                                     ([4], "Iris", "https://iris.ma/x")]
+    assert len(regrouper_sources(sources)) == 3                       # sans liste : toutes les sources
+
+
+def test_chiffres_repris_des_passages_ne_sont_pas_suspects():
+    from tableaux.reponses import chiffres_non_verifies, nombres_des_passages
+    passages = [passage("1:0", "Livraison partout au Maroc en 24 à 48 h, crédit à 0 % sur 12, 18 ou 24 mois."),
+                passage("2:0", "Prix de 3 899,00 MAD à 40 429,00 MAD.")]
+    connus = nombres_des_passages(passages)
+    reponse = "UltraPC livre en 24 à 48 h, crédit sur 12, 18 ou 24 mois, de 3 899 à 40 429,00 MAD ; 72 h ailleurs."
+    assert chiffres_non_verifies(reponse, connus) == ["72"]           # seul le chiffre absent des pages reste

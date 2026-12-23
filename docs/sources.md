@@ -117,9 +117,60 @@ Dans le pipeline :
 | `--mes-sources presse,informatique` | Ajoute les sources de ces étiquettes. |
 | `--uniquement-mes-sources` | Seulement les URL fournies et la bibliothèque : ni sites proposés par l'IA, ni presse automatique, ni recherche YouTube ou Wikipédia par mot-clé. |
 
-Sites et PDF deviennent des URL de départ du crawler ; les flux RSS fournissent leurs articles récents qui citent
+Les sites deviennent des URL de départ du crawler ; les PDF sont lus par `sources/documents.py` ; les flux RSS fournissent leurs articles récents qui citent
 un mot-clé ; les chaînes et vidéos YouTube sont lues sans recherche (2 unités de quota par chaîne au lieu de 100) ;
 les articles Wikipédia donnent leur introduction et leurs pages vues.
+
+## Documents PDF (`sources/documents.py`)
+
+Rapports annuels, études de marché, catalogues : un navigateur ne lit pas le texte d'un PDF (il le télécharge),
+et le crawler ignore les liens `.pdf`. Ils sont donc lus ici, sans navigateur, avec **pypdf**.
+
+| Origine | Comment |
+|---|---|
+| PDF de la bibliothèque (type « Document PDF ») | Téléchargé avec `--mes-sources`, par le client poli des sources. |
+| Fichiers de l'utilisateur | `--documents rapport.pdf etudes/` ; `--documents` seul lit `data/documents/` (non versionné). |
+
+Chaque PDF devient **une page de l'étude** (moteur `document-pdf`), son texte rangé par page du document
+(`## Page 12`). Il suit le chemin des autres pages : nettoyage, pertinence, stockage, extraction en tableau,
+dossier de faits et RAG. Le RAG le découpe page par page et cite « Rapport annuel 2025, p. 12 »
+(adresse `…pdf#page=12`, qui ouvre le PDF à cette page) ; deux passages au plus par page du document.
+
+Garde-fous : 20 Mo et 30 pages lues au plus par document (`PDF_MAX_MO`, `PDF_MAX_PAGES`), e-mails et téléphones
+masqués, seul le nom du fichier apparaît dans les journaux. Un PDF protégé par un mot de passe ou **scanné**
+(images sans texte, pas de reconnaissance de caractères) est signalé et ignoré.
+
+```powershell
+docker compose exec radar python -m sources.documents data/documents --texte     # tester la lecture
+docker compose exec radar python -m radar.main --objectif "…" --mots-cles "…" --documents
+```
+
+Les PDF **trouvés pendant le crawl** (lien « Rapport annuel (PDF) » sur le site d'un concurrent) sont encore
+ignorés par le crawler : à lui de les transmettre à `sources.documents.collecter(urls=…)` (Youssef).
+
+## Fichiers CSV et Excel de l'utilisateur (`sources/fichiers.py`)
+
+Ventes, prix relevés, résultats d'enquête, export d'un outil… Chaque tableau (un CSV, ou une feuille d'un classeur
+`.xlsx`) devient un **jeu de données de l'étude** nommé `fichier_<nom>` (`fichier_ventes`,
+`fichier_suivi_2026_stocks`…). Les demandes l'utilisent comme les données collectées : tableau de bord
+(« les ventes par mois »), question (« quel produit a la plus forte marge ? »), synthèse.
+
+| Point | Fonctionnement |
+|---|---|
+| Où les mettre | Même option que les PDF : `--documents ventes.xlsx releves.csv`, ou `--documents` seul pour `data/documents/`. |
+| Étude existante | `python -m sources.fichiers ventes.xlsx --session 9` ajoute le tableau sans recollecter. |
+| En-têtes | Première ligne non vide ; lignes et colonnes vides retirées ; noms en double numérotés. |
+| Types | `nombre` (« 1 234,50 DH », « 1,234.50 », « 12 % »), `date` (jj/mm/aaaa, aaaa-mm-jj, mm/aaaa), `booleen` (oui/non, vrai/faux), sinon `texte`. Une colonne est un nombre si 90 % de ses valeurs en sont un ; « n/a », « - », « #N/A » comptent comme vides. |
+| CSV | Séparateur deviné (`;`, `,`, tabulation, `|`), UTF-8 ou Windows (cp1252). |
+| Excel | `.xlsx` et `.xlsm`, 5 feuilles visibles au plus ; valeurs calculées des formules ; `.xls` refusé (l'enregistrer en `.xlsx`). |
+| Garde-fous | 20 Mo et 20 000 lignes (`FICHIER_MAX_MO`, `FICHIER_MAX_LIGNES`), 50 colonnes ; e-mails et téléphones masqués ; un numéro de téléphone n'est jamais lu comme un nombre. |
+| Rangement | `fichiers_importes` (un tableau par ligne, colonnes et types) et `fichiers_importes_lignes` (valeurs en JSON). Un fichier réimporté remplace l'ancien. |
+
+```powershell
+docker compose exec radar python -m sources.fichiers data/documents              # aperçu des types reconnus
+docker compose exec radar python -m sources.fichiers data/documents/ventes.xlsx --session 9
+docker compose exec radar python -m tableaux --demande "un graphique de mes ventes par mois"
+```
 
 ## Données boursières à la demande (`sources/finance.py`)
 

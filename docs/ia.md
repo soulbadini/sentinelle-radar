@@ -28,3 +28,10 @@ Au plus 2 appels à l'IA par demande (quota gratuit de Gemini).
 - `python -m pytest tests/test_ia_tableaux.py` : fonctions de `radar/ia/tableaux.py`, IA simulée.
 
 Aucun test n'appelle Gemini.
+
+## Cache et plafond d'appels (radar/ia/cache.py)
+
+- Cache : une consigne déjà envoyée n'est pas renvoyée à l'IA ; la réponse est relue dans `data/ia/cache/`.
+- Plafond : `IA_MAX_APPELS` (défaut 100) appels réels par exécution ; au-delà, une erreur claire est levée.
+- Réglages : `IA_CACHE=0` désactive le cache. Pour le vider : supprimer le dossier `data/ia/cache`.
+- Un échec de l'IA n'est jamais mémorisé.

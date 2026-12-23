@@ -37,6 +37,7 @@ les requêtes (noms de colonnes pris dans le catalogue, valeurs passées en para
 | `concurrents` | Concurrents cités | `concurrent`, `occurrences`, `domaine` |
 | `mots_cles` | Occurrences des mots-clés | `mot_cle`, `occurrences`, `domaine` |
 | `series` | Séries datées (table `series_indicateurs`) | `source`, `nom`, `indicateur` (pages_vues, vues, likes, cours_cloture…), `date`, `valeur`, `langue` |
+| `fichier_…` | Un jeu par tableau CSV ou feuille Excel importé par l'utilisateur (`sources/fichiers.py`) | celles du fichier, avec leur type reconnu ; dans le dossier de faits : statistiques, répartitions, total par mois et premières lignes |
 
 Pour une étude donnée, `catalogue.decrire()` liste les jeux non vides, leurs colonnes, leur type et, pour les
 colonnes texte peu variées, les valeurs présentes (l'IA s'en sert pour écrire des filtres qui existent).
@@ -185,7 +186,9 @@ def rediger_synthese(client, demande, faits) -> dict:
 - Pour tester sans l'interface : `python -m tableaux --demande / --question / --synthese "..."`.
 
 **Nada (`app/app.py`)** : une zone de saisie unique dans les résultats d'une étude (« Que voulez-vous
-savoir ou voir ? »), puis selon `classer_demande(...)` :
+savoir ou voir ? »). Créer le client avec `tableaux.client_pour_demandes()` : délai d'attente court
+(`GEMINI_TIMEOUT_DEMANDES`, 30 s) et modèle rapide en tête (`GEMINI_MODEL_DEMANDES`) ; afficher un
+`st.spinner("L'IA prépare la réponse…")` pendant l'appel. Puis selon `classer_demande(...)` :
 - `tableau` → `afficher(tdb, st)` ; bouton « Télécharger » avec `en_html(tdb)` ;
 - `question` → `afficher_reponse(rep, st)` (phrase, chiffres à vérifier, données utilisées) ;
 - `synthese` → `afficher_synthese(syn, faits, st)` (texte, chiffres à vérifier, sources) ; bouton

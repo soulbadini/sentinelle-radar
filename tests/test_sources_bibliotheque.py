@@ -121,7 +121,8 @@ def test_selection_range_par_usage(tmp_path):
     b.ajouter(["https://mort.ma/"], avec_test=False)
     b.sources[-1].etat = "inaccessible"
     sel = selection(b.sources)
-    assert sel.urls_crawl == ["https://www.ultrapc.ma/", "https://x.ma/catalogue.pdf"]     # inaccessible écarté
+    assert sel.urls_crawl == ["https://www.ultrapc.ma/"]                     # inaccessible écarté
+    assert sel.pdfs == ["https://x.ma/catalogue.pdf"]                        # lu sans navigateur
     assert sel.perimetres["https://www.ultrapc.ma/"] == {"perimetre": "site", "motif": ""}
     assert sel.flux == [{"nom": "www.hespress.com", "url": "https://www.hespress.com/feed", "langue": None,
                          "origine": "utilisateur"}]

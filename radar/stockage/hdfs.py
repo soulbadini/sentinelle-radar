@@ -33,8 +33,26 @@ class StockageHDFS:
         return r.content.decode("utf-8")
 
     def ecrire_page(self, uid, page):
-        if page.contenu_markdown:
-            self.ecrire(self.chemin(uid, page.domaine, f"page_{page.id}.md"), page.contenu_markdown)
+        """Range, pour une page : le Markdown nettoyé, le Markdown brut et le HTML brut.
+
+        Les pages bloquées ou en erreur sont conservées aussi (preuve de ce que le site renvoyait).
+        Un échec sur un fichier n'empêche pas l'écriture des autres.
+        """
+        fichiers = (
+            (f"page_{page.id}.md", page.contenu_markdown),
+            (f"page_{page.id}_brut.md", getattr(page, "markdown_brut", "")),
+            (f"page_{page.id}.html", getattr(page, "html_brut", "")),
+        )
+        echecs = []
+        for nom, contenu in fichiers:
+            if not contenu:
+                continue
+            try:
+                self.ecrire(self.chemin(uid, page.domaine, nom), contenu)
+            except Exception as exc:
+                echecs.append(f"{nom} : {exc}")
+        if echecs:
+            raise RuntimeError("; ".join(echecs))
 
     def ecrire_lignes(self, uid, page, lignes):
         if lignes:

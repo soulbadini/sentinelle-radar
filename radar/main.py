@@ -85,6 +85,9 @@ def construire_parser() -> argparse.ArgumentParser:
                    help="Avec --finance : entreprises à chercher (sinon les concurrents proposés par l'IA)")
     g.add_argument("--finance-symboles", type=liste_csv, default=[],
                    help="Avec --finance : symboles connus (ex. JMIA,TSLA ; IAM.CS pour Casablanca)")
+    g.add_argument("--documents", nargs="*", default=None, metavar="FICHIER",
+                   help="Fichiers ou dossiers de l'utilisateur : PDF (rapports, études…) lus comme des pages, CSV et "
+                        "Excel (.xlsx) importés comme tableaux de l'étude ; sans valeur : data/documents/")
     g.add_argument("--ignorer-consigne", action="store_true",
                    help="Ne pas déduire les options de l'objectif (sources demandées ou refusées, pays, période) : "
                         "seules les options passées comptent")
@@ -293,6 +296,44 @@ def pages_complementaires(args, elargissement, log, sel=None, db=None, session_i
     return vers_pages(res)
 
 
+def pages_documents(args, sel, log) -> list:
+    """PDF de la bibliothèque (téléchargés) et fichiers PDF déposés (--documents) : une page par document."""
+    urls = list(sel.pdfs) if sel else []
+    if not urls and args.documents is None:
+        return []
+    from sources.documents import DOSSIER_PAR_DEFAUT, collecter, vers_pages
+    chemins = [] if args.documents is None else (args.documents or [DOSSIER_PAR_DEFAUT])
+    res = collecter(urls, chemins)
+    for erreur in res.erreurs:
+        log.warning("Documents PDF : %s", erreur)
+    log.info("Documents PDF : %s", res.resume())
+    return vers_pages(res)
+
+
+def importer_fichiers(args, log, db=None, session_id=None) -> int:
+    """CSV et Excel désignés par --documents : un jeu de données de l'étude par tableau (sources/fichiers.py),
+    utilisable dans les demandes (tableaux de bord, questions, synthèses). Retourne le nombre de lignes."""
+    if args.documents is None or db is None or session_id is None:
+        return 0
+    from sources.documents import DOSSIER_PAR_DEFAUT
+    from sources.fichiers import enregistrer, importer
+    res = importer(args.documents or [DOSSIER_PAR_DEFAUT])
+    for erreur in res.erreurs:
+        log.warning("Fichiers de données : %s", erreur)
+    for t in res.tableaux:
+        log.info("Tableau importé %s (%s) : %d ligne(s), %s", t.jeu, t.fichier, len(t.lignes),
+                 ", ".join(f"{c['nom']} ({c['type']})" for c in t.colonnes[:8]))
+        for remarque in t.remarques:
+            log.warning("%s : %s", t.jeu, remarque)
+    if not res.tableaux:
+        return 0
+    try:
+        return enregistrer(db.con, session_id, res.tableaux)
+    except Exception as exc:
+        log.warning("Tableaux importés non enregistrés : %s", exc)
+        return 0
+
+
 def pages_pour_extraction(pages, inclure_api: bool = False) -> list:
     """Pages proposées à l'extraction des lignes du tableau : sans les vidéos YouTube ni les articles Wikipédia
     (sauf --ia-sur-api). Elles servent au sentiment, à la part de voix et aux pages vues, et ne doivent pas
@@ -323,7 +364,8 @@ def main(argv=None) -> int:
         urls = list(dict.fromkeys(urls + sel.urls_crawl + articles_des_flux(args, sel, log)))
     if not urls and not args.uniquement_mes_sources:
         urls, mots_presse = urls_par_decouverte(args, log)
-    if not urls and not (sel and (sel.liens_youtube or sel.liens_wikipedia)):
+    if not urls and not (sel and (sel.liens_youtube or sel.liens_wikipedia or sel.pdfs)) \
+            and args.documents is None:
         log.error("Aucune URL à collecter : ni URL fournie, ni source de la bibliothèque"
                   + ("" if args.uniquement_mes_sources else ", ni URL trouvée par la découverte (IA, GDELT, RSS)")
                   + ".")
@@ -380,8 +422,10 @@ def main(argv=None) -> int:
         # 2) Crawl furtif + Markdown
         etape("2/5 Crawl des sites")
         pages = asyncio.run(Crawler(cfg, scoreur).executer(urls)) if urls else []   # vide : YouTube/Wikipédia seuls
-        etape("2/5 Recherche sur YouTube, Wikipédia et données boursières demandées")
+        etape("2/5 Recherche sur YouTube, Wikipédia, documents PDF et données boursières demandées")
         pages += pages_complementaires(args, elargissement, log, sel, db, session_id)
+        pages += pages_documents(args, sel, log)
+        importer_fichiers(args, log, db, session_id)
         # 3) Nettoyage, pertinence (BM25) et stockage des pages
         etape("3/5 Calcul de la pertinence et stockage des pages")
         nettoyer_pages(pages)
