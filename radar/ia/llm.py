@@ -196,6 +196,12 @@ class ClientOllama(ClientIA):
         return _extraire_json(r.json().get("response", ""))
 
 
+# Cache des réponses et plafond d'appels (radar/ia/cache.py), ajoutés aux deux clients sans toucher à leur code
+from radar.ia.cache import avec_cache_et_plafond  # noqa: E402
+
+ClientGemini.generer_json = avec_cache_et_plafond(ClientGemini.generer_json)
+ClientOllama.generer_json = avec_cache_et_plafond(ClientOllama.generer_json)
+
 def creer_client(fournisseur: str = "auto") -> Optional[ClientIA]:
     """auto : Gemini si une clé existe, sinon Ollama s'il répond, sinon aucun."""
     charger_env()
