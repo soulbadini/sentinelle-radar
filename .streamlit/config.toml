@@ -1,7 +1,12 @@
 [theme]
-primaryColor = "#13A89E"
-textColor = "#1B2A3A"
-font = "sans serif"
+primaryColor = "#0F766E"
+textColor = "#111827"
+backgroundColor = "#F5F6F8"
+secondaryBackgroundColor = "#F3F4F6"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap, sans-serif"
+
+[client]
+toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false
