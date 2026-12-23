@@ -17,3 +17,10 @@ def _isoler_les_bases(request, monkeypatch):
         return
     for variable in BASES:
         monkeypatch.delenv(variable, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _sans_cache_ia(monkeypatch):
+    """Les tests existants ne lisent ni n'écrivent le cache de l'IA (data/ia/cache) et ne sont pas plafonnés."""
+    monkeypatch.setenv("IA_CACHE", "0")
+    monkeypatch.setenv("IA_MAX_APPELS", "100000")
