@@ -45,6 +45,7 @@ from radar.config import (
 )
 from radar.crawler.extractor import domaine_de, est_lien_interne, html_vers_markdown, normaliser_url
 from radar.traitement.nettoyage import masquer_contacts
+from radar.crawler.pdf import CollectePdf, est_lien_pdf
 from radar.traitement.notions import POIDS_TRADUCTION
 from radar.traitement.relevance import ScoreurPertinence
 
@@ -340,6 +341,7 @@ class Crawler:
         self.cfg = cfg
         self.scoreur = scoreur
         self.robots = GestionRobots()
+        self.urls_pdf: List[str] = []    # PDF choisis sur les sites (max_pdf_par_site), à lire après le crawl
 
     async def executer(self, urls: List[str]) -> List[PageScrapee]:
         async with NavigateurFurtif(self.cfg) as nav:
@@ -370,6 +372,7 @@ class Crawler:
         vus = {url_racine}
         pages: List[PageScrapee] = []
         hashes = set()
+        collecte_pdf = CollectePdf(self.scoreur, domaine) if self.cfg.max_pdf_par_site else None
         contexte = await nav.nouveau_contexte()
 
         try:
@@ -412,9 +415,11 @@ class Crawler:
                     hashes.add(empreinte)
                     vus.add(page.url_source)   # URL finale après redirection
 
+                    # L'adresse fournie compte comme pertinente : l'utilisateur l'a choisie.
+                    pertinente = profondeur == 0 or self._page_pertinente(titre, markdown)
+                    if collecte_pdf:
+                        collecte_pdf.noter(res.html, res.url_finale or url, pertinente)
                     if profondeur < self.cfg.profondeur_max:
-                        # L'adresse fournie compte comme pertinente : l'utilisateur l'a choisie.
-                        pertinente = profondeur == 0 or self._page_pertinente(titre, markdown)
                         self._ajouter_liens(file, compteur, vus, liens, domaine, profondeur + 1, pertinente)
 
                 pages.append(page)
@@ -424,6 +429,10 @@ class Crawler:
         finally:
             await contexte.close()
 
+        if collecte_pdf:
+            self.urls_pdf += collecte_pdf.choisir(
+                self.cfg.max_pdf_par_site, self.cfg.score_lien_min,
+                self.robots.autorise if self.cfg.respecter_robots else lambda url: True)
         log.info("=== Fin du site %s : %d page(s) ===", domaine, len(pages))
         return pages
 
@@ -466,7 +475,8 @@ class Crawler:
         - autres liens de menu : écartés ;
         - panier, connexion, conditions générales, tris et affichages en double : jamais suivis.
         """
-        internes = [l for l in liens if est_lien_interne(l.url, domaine)]
+        internes = [l for l in liens if est_lien_interne(l.url, domaine)
+                    and not (self.cfg.max_pdf_par_site and est_lien_pdf(l.url))]     # lus à part, sans navigateur
         ignorer = self._jetons_trop_frequents(internes)
         if ignorer:
             log.debug("Jetons ignorés (trop fréquents) : %s", sorted(ignorer, key=str))

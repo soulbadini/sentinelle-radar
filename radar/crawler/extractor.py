@@ -111,6 +111,12 @@ def _nettoyer_dom(soup: BeautifulSoup) -> None:
     """Supprime le bruit du DOM (en place)."""
     for c in soup.find_all(string=lambda s: isinstance(s, Comment)):
         c.extract()
+    # Sites ASP.NET / SharePoint (finances.gov.ma) : toute la page est dans un <form>, à garder.
+    texte_page = len(soup.get_text(" ", strip=True))
+    for form in soup.find_all("form"):
+        taille = len(form.get_text(" ", strip=True))
+        if taille > 500 and taille > 0.5 * texte_page:
+            form.unwrap()
     for balise in soup.find_all(BALISES_BRUIT):
         balise.decompose()
     # Éléments cachés ou parasites (repérés par class / id / role / aria-hidden).

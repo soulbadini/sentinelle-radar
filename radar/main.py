@@ -19,6 +19,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import sys
 import time
 from pathlib import Path
@@ -26,11 +27,13 @@ from typing import List, Tuple
 
 from radar.config import OllamaConfig, ScraperConfig
 from radar.stockage.plateforme import BasePlateforme as BaseDeDonnees
-from radar.ia.llm import creer_client, definir_schema, extraire_lignes
+from radar.ia.llm import charger_env, creer_client, definir_schema, extraire_lignes
 from radar.traitement.nettoyage import nettoyer_pages
 from radar.traitement.notions import elargir
 from radar.traitement.relevance import ScoreurPertinence, choisir_pages, verifier_ollama
 from radar.traitement.textes import analyser_textes
+from radar.crawler.pdf import (MOTEUR_PDF, PAGES_PAR_PDF, TOUS, appels_extraction, lire_pdf_du_site,
+                               nombre_ou_tous)
 from radar.crawler.scraper import Crawler
 
 
@@ -103,6 +106,15 @@ def construire_parser() -> argparse.ArgumentParser:
     g.add_argument("--suivre-tous", action="store_true", help="Suivre aussi les liens non pertinents")
     g.add_argument("--score-lien-min", type=float, default=1.0, help="Score mini d'un lien pour être suivi")
     g.add_argument("--ignorer-robots", action="store_true", help="Ne pas respecter robots.txt (déconseillé)")
+
+    g = p.add_argument_group("PDF trouvés sur les sites (désactivé par défaut)")
+    g.add_argument("--pdf-site", nargs="?", const=5, default=None, type=nombre_ou_tous, metavar="N",
+                   help="Lire les PDF trouvés pendant le crawl : N par site (5 si vide) ou « tous » ; "
+                        "sans l'option : PDF_SITE dans .env, sinon aucun")
+    g.add_argument("--pdf-pages", default=PAGES_PAR_PDF, type=nombre_ou_tous, metavar="N",
+                   help="Pages gardées par PDF, les plus proches du sujet, ou « toutes »")
+    g.add_argument("--pdf-rag-seul", action="store_true",
+                   help="PDF pour les questions (RAG) seulement : pas d'extraction en tableau")
 
     g = p.add_argument_group("Furtivité")
     g.add_argument("--moteur", choices=["auto", "patchright", "playwright"], default="auto")
@@ -334,6 +346,27 @@ def importer_fichiers(args, log, db=None, session_id=None) -> int:
         return 0
 
 
+def pdf_par_site(args, log) -> int:
+    """Option --pdf-site, sinon PDF_SITE du fichier .env (pour l'interface) ; 0 = fonction désactivée."""
+    if args.pdf_site is not None:
+        return args.pdf_site
+    charger_env()
+    valeur = os.getenv("PDF_SITE", "").strip()
+    try:
+        return nombre_ou_tous(valeur) if valeur else 0
+    except ValueError:
+        log.warning("PDF_SITE ignoré : un nombre ou « tous » est attendu")
+        return 0
+
+
+def nettoyer_toutes(pages) -> None:
+    """Chaque PDF est nettoyé seul : comparés entre eux, leurs titres « Page 1 » passeraient pour un menu."""
+    nettoyer_pages([p for p in pages if p.moteur != MOTEUR_PDF])
+    for p in pages:
+        if p.moteur == MOTEUR_PDF:
+            nettoyer_pages([p])
+
+
 def pages_pour_extraction(pages, inclure_api: bool = False) -> list:
     """Pages proposées à l'extraction des lignes du tableau : sans les vidéos YouTube ni les articles Wikipédia
     (sauf --ia-sur-api). Elles servent au sentiment, à la part de voix et aux pages vues, et ne doivent pas
@@ -379,6 +412,7 @@ def main(argv=None) -> int:
         rotation_user_agent=not args.ua_natif, proxies=proxies,
         respecter_robots=not args.ignorer_robots, suivre_tous_liens=args.suivre_tous,
         score_lien_min=args.score_lien_min, simuler_humain=not args.sans_simulation,
+        max_pdf_par_site=pdf_par_site(args, log),
     )
     ollama = OllamaConfig(actif=bool(args.ollama_modele), modele=args.ollama_modele or "", url=args.ollama_url)
     if ollama.actif and not verifier_ollama(ollama):
@@ -421,28 +455,37 @@ def main(argv=None) -> int:
 
         # 2) Crawl furtif + Markdown
         etape("2/5 Crawl des sites")
-        pages = asyncio.run(Crawler(cfg, scoreur).executer(urls)) if urls else []   # vide : YouTube/Wikipédia seuls
+        crawler = Crawler(cfg, scoreur)
+        pages = asyncio.run(crawler.executer(urls)) if urls else []   # vide : YouTube/Wikipédia seuls
+        urls_pdf = crawler.urls_pdf if cfg.max_pdf_par_site else []
+        urls_pdf = [u for u in urls_pdf if not (sel and u in sel.pdfs)]           # déjà dans la bibliothèque
+        if urls_pdf:
+            etape(f"2/5 Lecture de {len(urls_pdf)} PDF trouvé(s) sur les sites")
+            pages += lire_pdf_du_site(urls_pdf, scoreur,
+                                      None if args.pdf_pages == TOUS else args.pdf_pages)
         etape("2/5 Recherche sur YouTube, Wikipédia, documents PDF et données boursières demandées")
         pages += pages_complementaires(args, elargissement, log, sel, db, session_id)
         pages += pages_documents(args, sel, log)
         importer_fichiers(args, log, db, session_id)
         # 3) Nettoyage, pertinence (BM25) et stockage des pages
         etape("3/5 Calcul de la pertinence et stockage des pages")
-        nettoyer_pages(pages)
+        nettoyer_toutes(pages)
         scoreur.scorer(pages)
         db.inserer_pages(session_id, pages)
 
         # 4) Extraction des lignes par l'IA, sur les pages les plus pertinentes
         nb_lignes = 0
         if client_ia and schema:
-            candidates = choisir_pages(pages_pour_extraction(pages, args.ia_sur_api),
-                                       args.score_min_ia, args.max_pages_ia)
+            proposees = [p for p in pages_pour_extraction(pages, args.ia_sur_api)
+                         if not (args.pdf_rag_seul and p.moteur == MOTEUR_PDF)]
+            candidates = appels_extraction(choisir_pages(proposees, args.score_min_ia, args.max_pages_ia),
+                                           args.max_pages_ia)
             etape(f"4/5 Extraction par l'IA sur {len(candidates)} page(s) pertinente(s)")
             deja_vues = set()       # le même élément peut apparaître sur plusieurs pages
-            for i, p in enumerate(candidates, 1):
+            for i, (p, texte) in enumerate(candidates, 1):
                 try:
                     lignes = extraire_lignes(client_ia, schema, args.objectif, p.titre,
-                                             p.url_source, p.contenu_markdown)
+                                             p.url_source, texte)
                     uniques = []
                     for l in lignes:
                         cle = json.dumps({k: (str(v).lower().rstrip(". …") if isinstance(v, str) else v)
