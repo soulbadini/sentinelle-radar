@@ -148,6 +148,30 @@ docker compose exec radar python -m radar.main --objectif "…" --mots-cles "…
 Les PDF **trouvés pendant le crawl** (lien « Rapport annuel (PDF) » sur le site d'un concurrent) sont encore
 ignorés par le crawler : à lui de les transmettre à `sources.documents.collecter(urls=…)` (Youssef).
 
+## Fichiers CSV et Excel de l'utilisateur (`sources/fichiers.py`)
+
+Ventes, prix relevés, résultats d'enquête, export d'un outil… Chaque tableau (un CSV, ou une feuille d'un classeur
+`.xlsx`) devient un **jeu de données de l'étude** nommé `fichier_<nom>` (`fichier_ventes`,
+`fichier_suivi_2026_stocks`…). Les demandes l'utilisent comme les données collectées : tableau de bord
+(« les ventes par mois »), question (« quel produit a la plus forte marge ? »), synthèse.
+
+| Point | Fonctionnement |
+|---|---|
+| Où les mettre | Même option que les PDF : `--documents ventes.xlsx releves.csv`, ou `--documents` seul pour `data/documents/`. |
+| Étude existante | `python -m sources.fichiers ventes.xlsx --session 9` ajoute le tableau sans recollecter. |
+| En-têtes | Première ligne non vide ; lignes et colonnes vides retirées ; noms en double numérotés. |
+| Types | `nombre` (« 1 234,50 DH », « 1,234.50 », « 12 % »), `date` (jj/mm/aaaa, aaaa-mm-jj, mm/aaaa), `booleen` (oui/non, vrai/faux), sinon `texte`. Une colonne est un nombre si 90 % de ses valeurs en sont un ; « n/a », « - », « #N/A » comptent comme vides. |
+| CSV | Séparateur deviné (`;`, `,`, tabulation, `|`), UTF-8 ou Windows (cp1252). |
+| Excel | `.xlsx` et `.xlsm`, 5 feuilles visibles au plus ; valeurs calculées des formules ; `.xls` refusé (l'enregistrer en `.xlsx`). |
+| Garde-fous | 20 Mo et 20 000 lignes (`FICHIER_MAX_MO`, `FICHIER_MAX_LIGNES`), 50 colonnes ; e-mails et téléphones masqués ; un numéro de téléphone n'est jamais lu comme un nombre. |
+| Rangement | `fichiers_importes` (un tableau par ligne, colonnes et types) et `fichiers_importes_lignes` (valeurs en JSON). Un fichier réimporté remplace l'ancien. |
+
+```powershell
+docker compose exec radar python -m sources.fichiers data/documents              # aperçu des types reconnus
+docker compose exec radar python -m sources.fichiers data/documents/ventes.xlsx --session 9
+docker compose exec radar python -m tableaux --demande "un graphique de mes ventes par mois"
+```
+
 ## Données boursières à la demande (`sources/finance.py`)
 
 Seulement si l'utilisateur le demande, et pour les entreprises qu'il choisit (sinon les concurrents proposés

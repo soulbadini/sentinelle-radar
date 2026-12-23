@@ -37,6 +37,7 @@ les requêtes (noms de colonnes pris dans le catalogue, valeurs passées en para
 | `concurrents` | Concurrents cités | `concurrent`, `occurrences`, `domaine` |
 | `mots_cles` | Occurrences des mots-clés | `mot_cle`, `occurrences`, `domaine` |
 | `series` | Séries datées (table `series_indicateurs`) | `source`, `nom`, `indicateur` (pages_vues, vues, likes, cours_cloture…), `date`, `valeur`, `langue` |
+| `fichier_…` | Un jeu par tableau CSV ou feuille Excel importé par l'utilisateur (`sources/fichiers.py`) | celles du fichier, avec leur type reconnu ; dans le dossier de faits : statistiques, répartitions, total par mois et premières lignes |
 
 Pour une étude donnée, `catalogue.decrire()` liste les jeux non vides, leurs colonnes, leur type et, pour les
 colonnes texte peu variées, les valeurs présentes (l'IA s'en sert pour écrire des filtres qui existent).

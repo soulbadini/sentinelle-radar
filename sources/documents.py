@@ -146,7 +146,7 @@ def fichiers_pdf(chemins) -> list[Path]:
         p = Path(c)
         if p.is_dir():
             trouves += sorted(f for f in p.iterdir() if f.is_file() and f.suffix.lower() == ".pdf")
-        elif p.is_file():
+        elif p.is_file() and p.suffix.lower() == ".pdf":           # CSV, Excel : sources/fichiers.py
             trouves.append(p)
     return list(dict.fromkeys(trouves))
 
