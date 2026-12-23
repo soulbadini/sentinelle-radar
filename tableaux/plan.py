@@ -158,7 +158,11 @@ def _verifier_graphique(g, catalogue, avertissements, etiquette) -> dict:
             if c is None:
                 raise ValueError(f"colonne « {n} » absente de « {jeu.nom} »")
             cols.append(c.nom)
-        y = colonne("y")                                   # tri éventuel
+        y = colonne("y")                                   # colonne de tri
+        if y is None and _choix(g.get("tri"), TRIS, SYNONYMES["tri"]) in ("croissant", "decroissant"):
+            y = colonne_de_tri(jeu, cols, g.get("filtres"))  # tri demandé sans colonne : on la déduit
+            if y is not None:
+                avertissements.append(f"{etiquette} : tableau trié sur « {y.nom} » (colonne de tri non précisée).")
         sortie.update(colonnes=cols, y=y.nom if y else None, tri=_tri(g, "decroissant" if y else "aucun"))
     else:                                                  # barres, courbe, camembert, tableau groupé
         types_x = ("date", "nombre") if type_ == "courbe" else None
@@ -188,6 +192,25 @@ def _verifier_graphique(g, catalogue, avertissements, etiquette) -> dict:
     if not sortie["titre"]:
         sortie["titre"] = titre_par_defaut(sortie)
     return sortie
+
+
+RE_PRIX = re.compile(r"prix|price|montant|tarif|cout|co[uû]t|valeur|amount")
+
+
+def colonne_de_tri(jeu, colonnes: list[str], filtres) -> "object | None":
+    """Colonne numérique sur laquelle trier un tableau quand l'IA demande un tri sans la nommer (« le moins
+    cher ») : d'abord celle d'un filtre numérique (« prix > 49 »), puis une colonne qui ressemble à un prix,
+    puis la première colonne numérique affichée."""
+    nombres = [c for c in jeu.colonnes if c.type == "nombre"]
+    for f in filtres or []:
+        c = _trouver_colonne(jeu, f.get("colonne")) if isinstance(f, dict) else None
+        if c is not None and c.type == "nombre":
+            return c
+    affichees = [c for c in nombres if c.nom in colonnes]
+    for c in affichees + nombres:
+        if RE_PRIX.search(_cle(c.nom)):
+            return c
+    return affichees[0] if affichees else None
 
 
 def _tri(g, defaut):
@@ -287,6 +310,7 @@ Chaque graphique :
 - "filtres" : liste de {"colonne": "...", "operateur": "=", "!=", ">", ">=", "<", "<=", "contient" ou "dans",
   "valeur": ...} ; pour "dans", une liste de valeurs ; les dates au format AAAA-MM-JJ ;
 - "tri" : "decroissant", "croissant" ou "aucun" ; "limite" : nombre maximal de barres ou de lignes ;
+  pour trier un "tableau", mets la colonne de tri dans "y" (ex. "le moins cher" : "y": "prix", "tri": "croissant") ;
 - "periode" : "jour", "semaine", "mois" ou "annee" pour regrouper une courbe par date (facultatif) ;
 - "colonnes" : pour un "tableau" sans "x", la liste des colonnes à montrer.
 

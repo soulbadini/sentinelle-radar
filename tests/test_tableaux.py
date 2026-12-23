@@ -298,3 +298,31 @@ def test_dossier_de_faits(base):
     assert chiffres_non_verifies("moyenne de 7 624 MAD, Asus à 8 999, baisse de 33,3 %, 5 000 ventes",
                                  faits.nombres) == ["5 000"]
     assert "DOSSIER DE FAITS" in consigne_synthese("SWOT", faits) and "[1]" in consigne_synthese("SWOT", faits)
+
+
+# --------------------------------------------------------------------------- tableau trié sans colonne de tri
+def test_tableau_trie_sans_colonne_de_tri_le_moins_cher():
+    """Cas réel (forfaits mobiles) : « le moins cher à plus de 49 » -> tri croissant demandé sans "y" ;
+    sans colonne de tri, 5 lignes quelconques étaient renvoyées au lieu des 5 moins chères."""
+    plan = {"graphiques": [{"type": "tableau", "donnees": "lignes", "colonnes": ["modele", "marque", "prix"],
+                            "tri": "croissant", "limite": 5,
+                            "filtres": [{"colonne": "prix", "operateur": ">", "valeur": 49}]}]}
+    v = verifier(plan, catalogue_test())
+    g = v.plan["graphiques"][0]
+    assert g["y"] == "prix" and g["tri"] == "croissant"
+    assert any("trié sur « prix »" in a for a in v.avertissements)
+    sql, _ = construire_sql(g, "SELECT 1", 1, SOURCE)
+    assert 'ORDER BY "prix" ASC' in sql and sql.rstrip().endswith("LIMIT 5")
+
+
+def test_tableau_trie_colonne_qui_ressemble_a_un_prix():
+    plan = {"graphiques": [{"type": "tableau", "donnees": "lignes", "colonnes": ["modele", "prix"],
+                            "tri": "decroissant"}]}
+    g = verifier(plan, catalogue_test()).plan["graphiques"][0]
+    assert g["y"] == "prix" and g["tri"] == "decroissant"
+
+
+def test_tableau_sans_tri_reste_sans_tri():
+    plan = {"graphiques": [{"type": "tableau", "donnees": "lignes", "colonnes": ["modele", "prix"]}]}
+    g = verifier(plan, catalogue_test()).plan["graphiques"][0]
+    assert g["y"] is None and g["tri"] == "aucun"
