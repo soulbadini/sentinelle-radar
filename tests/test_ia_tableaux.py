@@ -64,3 +64,9 @@ def test_rediger_synthese_signale_les_chiffres_inconnus():
     synthese = rediger_synthese(client, "résume", faits)
     assert synthese["titre"] == "Bilan"
     assert synthese["a_verifier"] == ["99999"]
+
+def test_rediger_synthese_accepte_les_chiffres_ecrits_dans_le_dossier():
+    faits = Faits(session_id=1, objectif="Comparer les PC", entite="produit",
+                  sections={"Extraits": ["[1] HP ProBook 650 G2 à 2 199,00 MAD"]}, nombres=set())
+    client = FauxClient({"titre": "Bilan", "texte": "Le HP ProBook 650 coûte 2 199,00 MAD [1].", "sources": [1]})
+    assert rediger_synthese(client, "résume", faits)["a_verifier"] == []
