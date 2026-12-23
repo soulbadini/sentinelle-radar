@@ -622,3 +622,39 @@ def constats(c: dict) -> list[str]:
         if bloques.any():
             points.append("Sites protégés (accès refusé) : " + ", ".join(bloques[bloques].index) + ".")
     return points
+
+
+def commande_collecte(etat, nom: str, p: dict, urls: list[str], bibliotheque: Path, toutes: str) -> list[str]:
+    """Arguments passés à « python -m radar.main » pour une collecte lancée depuis l'interface.
+
+    `etat` est st.session_state (ou un simple dict dans les tests). La fonction ne lance rien :
+    tests/test_app_commande.py vérifie que radar.main accepte chaque option produite ici.
+    """
+    cmd = ["--sujet", nom, "--objectif", p["objectif"],
+           "--mots-cles", ",".join(p["mots"]), "--profondeur", str(etat["f_prof"]),
+           "--max-pages", str(etat["f_pages"]), "--max-pages-ia", "15", "--ia", etat["f_ia"],
+           "--db", str(DB), "--rapport", "--export-csv"]
+    if urls:
+        cmd += ["--urls", ",".join(urls)]
+    if etat["f_visible"]:
+        cmd.append("--headful")
+    if not etat["f_robots"]:
+        cmd.append("--ignorer-robots")
+    # Options complémentaires : passées seulement si l'utilisateur a changé la case (sinon la consigne décide)
+    if not etat["f_youtube"]:
+        cmd.append("--sans-youtube")
+    if not etat["f_wikipedia"]:
+        cmd.append("--sans-wikipedia")
+    if etat["f_finance"]:
+        cmd.append("--finance")
+        noms = [x.strip() for x in etat["f_finance_noms"].split(",") if x.strip()]
+        if noms:
+            cmd += ["--finance-noms", ",".join(noms)]
+    if etat["f_mes_sources"]:
+        etiquettes = [x for x in etat["f_mes_sources"] if x != toutes]
+        cmd += ["--mes-sources"] + ([] if toutes in etat["f_mes_sources"] or not etiquettes
+                                    else [",".join(etiquettes)])
+        cmd += ["--bibliotheque", str(bibliotheque)]
+    if p.get("uniquement"):
+        cmd.append("--uniquement-mes-sources")
+    return cmd
