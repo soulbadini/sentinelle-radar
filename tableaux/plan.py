@@ -295,7 +295,9 @@ Règles :
 - pour filtrer une colonne texte, reprends une des valeurs listées dans le catalogue ;
 - si la demande porte sur une donnée absente du catalogue, ne l'invente pas : fais les graphiques possibles
   et explique ce qui manque dans "remarque" (champ facultatif du plan) ;
-- pour les séries (pages vues, cours de bourse…), filtre toujours sur "indicateur".
+- pour les séries (pages vues, cours de bourse…), filtre toujours sur "indicateur" ;
+- les jeux dont le nom commence par "fichier_" sont des tableaux importés par l'utilisateur (CSV, Excel) :
+  quand la demande parle de ses fichiers ou de données qui n'y sont pas ailleurs (ventes, stocks…), utilise-les.
 """
 
 EXEMPLE = {"titre": "Prix et réputation des concurrents", "graphiques": [
@@ -340,4 +342,24 @@ def plan_par_defaut(catalogue) -> dict:
                 graphiques.append({"titre": titre, "type": "courbe", "donnees": "series", "x": "date",
                                    "y": "valeur", "calcul": "somme", "couleur": "nom",
                                    "filtres": [{"colonne": "indicateur", "operateur": "=", "valeur": ind}]})
+    for nom, j in catalogue.jeux.items():                  # tableaux importés par l'utilisateur
+        if nom.startswith("fichier_") and j.nb_lignes:
+            graphiques.append(graphique_par_defaut(nom, j))
     return {"titre": "Vue d'ensemble de l'étude", "graphiques": graphiques[:MAX_GRAPHIQUES]}
+
+
+def graphique_par_defaut(nom: str, jeu) -> dict:
+    """Un graphique simple pour un tableau importé : évolution, moyenne par catégorie, ou nombre de lignes."""
+    nombres = [c.nom for c in jeu.colonnes if c.type == "nombre"]
+    dates = [c.nom for c in jeu.colonnes if c.type == "date"]
+    groupes = [c.nom for c in jeu.colonnes if c.type == "texte" and 2 <= len(c.valeurs) <= 12]
+    if dates and nombres:
+        return {"titre": f"{nombres[0]} par mois", "type": "courbe", "donnees": nom, "x": dates[0],
+                "y": nombres[0], "calcul": "somme", "periode": "mois"}
+    if groupes and nombres:
+        return {"titre": f"{nombres[0]} moyen par {groupes[0]}", "type": "barres", "donnees": nom,
+                "x": groupes[0], "y": nombres[0], "calcul": "moyenne", "tri": "decroissant", "limite": 12}
+    if groupes:
+        return {"titre": f"Lignes par {groupes[0]}", "type": "barres", "donnees": nom, "x": groupes[0],
+                "calcul": "compte", "tri": "decroissant", "limite": 12}
+    return {"titre": f"Lignes du tableau {nom.removeprefix('fichier_')}", "type": "chiffre", "donnees": nom}

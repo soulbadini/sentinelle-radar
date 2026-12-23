@@ -63,6 +63,46 @@ def _pct(part, total, faits: Faits) -> str:
     return _n(100 * part / total, faits, 1) + " %" if total else "0 %"
 
 
+def _resume_tableau(source, f: Faits, q, colonnes, premiere: int = 0, avec_dates: bool = False) -> list[str]:
+    """Statistiques d'un tableau (nombres, répartitions, évolution par mois) et ses premières lignes.
+    `q(select)` exécute une requête sur le tableau, nommé « jeu »."""
+    nombres = [c.nom for c in colonnes if c.type == "nombre"]
+    nombres = nombres[:6] if avec_dates else nombres
+    groupes = [c.nom for c in colonnes[premiere:] if c.type == "texte" and 2 <= len(c.valeurs) <= 12]
+    dates = [c.nom for c in colonnes if c.type == "date"]
+    sec = []
+    for col in nombres:
+        s = q(f"SELECT COUNT({citer(col)}) AS n, AVG({citer(col)}) AS moy, MIN({citer(col)}) AS mini, "
+              f"MAX({citer(col)}) AS maxi, {source.mediane(citer(col))} AS med, SUM({citer(col)}) AS total FROM jeu").iloc[0]
+        sec.append(f"- {col} : {_n(s.n, f)} valeurs, moyenne {_n(s.moy, f)}, médiane {_n(s.med, f)}, "
+                   f"min {_n(s.mini, f)}, max {_n(s.maxi, f)}" + (f", total {_n(s.total, f)}" if avec_dates else ""))
+        for g in groupes[:2]:
+            par = q(f"SELECT {citer(g)} AS g, COUNT(*) AS n, AVG({citer(col)}) AS moy FROM jeu "
+                    f"WHERE {citer(g)} IS NOT NULL GROUP BY 1 ORDER BY 3 DESC NULLS LAST")
+            sec.append(f"  - {col} moyen par {g} : " + " ; ".join(
+                f"{r.g} {_n(r.moy, f)} ({_n(r.n, f)} él.)" for r in par.itertuples()))
+    for g in groupes[:3]:
+        par = q(f"SELECT {citer(g)} AS g, COUNT(*) AS n FROM jeu WHERE {citer(g)} IS NOT NULL "
+                "GROUP BY 1 ORDER BY 2 DESC")
+        total = par.n.sum()
+        sec.append(f"- répartition par {g} : " + " ; ".join(
+            f"{r.g} {_n(r.n, f)} ({_pct(r.n, total, f)})" for r in par.itertuples()))
+    if avec_dates and dates and nombres:
+        d, col = citer(dates[0]), citer(nombres[0])
+        par = q(f"SELECT {source.tronquer_date(d, 'month')} AS mois, SUM({col}) AS total FROM jeu "
+                f"WHERE {d} IS NOT NULL GROUP BY 1 ORDER BY 1 LIMIT 24")
+        if not par.empty:
+            sec.append(f"- {nombres[0]} par mois ({dates[0]}) : " + " ; ".join(
+                f"{str(r.mois)[:7]} {_n(r.total, f)}" for r in par.itertuples()))
+    cols = [c.nom for c in colonnes][:8]
+    tab = q(f"SELECT {', '.join(citer(c) for c in cols)} FROM jeu LIMIT {MAX_LIGNES}")
+    if not tab.empty:
+        sec.append(f"- {min(len(tab), MAX_LIGNES)} premières lignes ({' | '.join(cols)}) :")
+        for r in tab.itertuples(index=False):
+            sec.append("  - " + " | ".join(_cellule(v, f) for v in r))
+    return sec
+
+
 def rassembler(source, session_id: int | None = None, demande: str | None = None, mode: str | None = None,
                embeddeur=None) -> Faits:
     """Dossier de faits d'une étude. Avec une demande, les extraits sont les passages retrouvés pour elle (RAG :
@@ -88,33 +128,15 @@ def rassembler(source, session_id: int | None = None, demande: str | None = None
 
     # Tableau extrait
     if "lignes" in requetes:
-        jeu = catalogue.jeux["lignes"]
-        nombres = [c.nom for c in jeu.colonnes if c.type == "nombre"]
-        groupes = [c.nom for c in jeu.colonnes[1:] if c.type == "texte" and 2 <= len(c.valeurs) <= 12]
-        sec = []
-        for col in nombres:
-            s = q("lignes", f"SELECT COUNT({citer(col)}) AS n, AVG({citer(col)}) AS moy, MIN({citer(col)}) AS mini, "
-                            f"MAX({citer(col)}) AS maxi, {source.mediane(citer(col))} AS med FROM jeu").iloc[0]
-            sec.append(f"- {col} : {_n(s.n, f)} valeurs, moyenne {_n(s.moy, f)}, médiane {_n(s.med, f)}, "
-                       f"min {_n(s.mini, f)}, max {_n(s.maxi, f)}")
-            for g in groupes[:2]:
-                par = q("lignes", f"SELECT {citer(g)} AS g, COUNT(*) AS n, AVG({citer(col)}) AS moy FROM jeu "
-                                  f"WHERE {citer(g)} IS NOT NULL GROUP BY 1 ORDER BY 3 DESC NULLS LAST")
-                sec.append(f"  - {col} moyen par {g} : " + " ; ".join(
-                    f"{r.g} {_n(r.moy, f)} ({_n(r.n, f)} él.)" for r in par.itertuples()))
-        for g in groupes[:3]:
-            par = q("lignes", f"SELECT {citer(g)} AS g, COUNT(*) AS n FROM jeu WHERE {citer(g)} IS NOT NULL "
-                              "GROUP BY 1 ORDER BY 2 DESC")
-            total = par.n.sum()
-            sec.append(f"- répartition par {g} : " + " ; ".join(
-                f"{r.g} {_n(r.n, f)} ({_pct(r.n, total, f)})" for r in par.itertuples()))
-        cols = [c.nom for c in jeu.colonnes][:8]
-        tab = q("lignes", f"SELECT {', '.join(citer(c) for c in cols)} FROM jeu LIMIT {MAX_LIGNES}")
-        if not tab.empty:
-            sec.append(f"- {min(len(tab), MAX_LIGNES)} premières lignes ({' | '.join(cols)}) :")
-            for r in tab.itertuples(index=False):
-                sec.append("  - " + " | ".join(_cellule(v, f) for v in r))
-        f.sections[f"Tableau extrait (1 ligne = 1 {catalogue.entite})"] = sec
+        f.sections[f"Tableau extrait (1 ligne = 1 {catalogue.entite})"] = _resume_tableau(
+            source, f, lambda sql: q("lignes", sql), catalogue.jeux["lignes"].colonnes, premiere=1)
+
+    # Tableaux importés par l'utilisateur (CSV, Excel)
+    for nom, jeu in catalogue.jeux.items():
+        if nom.startswith("fichier_") and nom in requetes and jeu.nb_lignes:
+            sec = [f"- {jeu.description} : {_n(jeu.nb_lignes, f)} lignes"]
+            sec += _resume_tableau(source, f, lambda sql, nom=nom: q(nom, sql), jeu.colonnes, avec_dates=True)
+            f.sections[f"Tableau importé « {nom} »"] = sec
 
     # Sentiment
     if "sentiment" in requetes:

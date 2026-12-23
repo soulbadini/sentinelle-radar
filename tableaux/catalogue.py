@@ -10,11 +10,13 @@ Jeux de données :
 - sentiment   : langue et sentiment des textes (articles, avis, vidéos) ;
 - concurrents : concurrents cités et nombre de mentions ;
 - mots_cles   : occurrences des mots-clés par site ;
-- series      : séries datées (pages vues Wikipédia, vues YouTube, cours de bourse…).
+- series      : séries datées (pages vues Wikipédia, vues YouTube, cours de bourse…) ;
+- fichier_…   : un jeu par tableau importé par l'utilisateur (CSV, feuille Excel : sources/fichiers.py).
 """
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 
 TYPES = ("texte", "nombre", "date", "booleen")
@@ -196,7 +198,45 @@ def construire(source, session_id: int | None = None) -> tuple[Catalogue, dict[s
         jeu.nb_lignes = int(source.executer(f"SELECT COUNT(*) AS n FROM ({sql}) t", [session_id]).iloc[0, 0])
         if jeu.nb_lignes:
             _valeurs(source, sql, session_id, jeu)
+    if "fichiers_importes" in tables and "fichiers_importes_lignes" in tables:
+        for nom, description, colonnes, sql in jeux_importes(source, session_id):
+            jeu = JeuDeDonnees(nom, description, colonnes)
+            jeux[nom], requetes[nom] = jeu, sql
+            jeu.nb_lignes = int(source.executer(f"SELECT COUNT(*) AS n FROM ({sql}) t", [session_id]).iloc[0, 0])
+            if jeu.nb_lignes:
+                _valeurs(source, sql, session_id, jeu)
     return Catalogue(session_id, info.get("objectif") or "", schema.get("entite", "élément"), jeux), requetes
+
+
+RE_JEU_IMPORTE = re.compile(r"^fichier_[a-z0-9_]{1,48}$")       # noms produits par sources/fichiers.py
+
+
+def jeux_importes(source, session_id: int) -> list[tuple[str, str, list[Colonne], str]]:
+    """Tableaux importés par l'utilisateur pour cette étude : (nom, description, colonnes, requête)."""
+    df = source.executer("SELECT jeu, fichier, feuille, colonnes_json FROM fichiers_importes "
+                         "WHERE session_id = ? ORDER BY jeu", [session_id])
+    jeux = []
+    for r in df.itertuples():
+        if not RE_JEU_IMPORTE.match(str(r.jeu)):          # le nom va dans la requête : seulement s'il est sûr
+            continue
+        try:
+            brutes = json.loads(r.colonnes_json or "[]")
+        except ValueError:
+            continue
+        colonnes = [Colonne(str(c["nom"]), c.get("type") if c.get("type") in TYPES else "texte")
+                    for c in brutes if isinstance(c, dict) and c.get("nom")]
+        if not colonnes:
+            continue
+        champs = []
+        for c in colonnes:
+            brut = source.json_texte("f.donnees", c.nom)
+            champs.append(f"{source.convertir(brut, _CONVERSION[c.type]) if c.type in _CONVERSION else brut} "
+                          f"AS {citer(c.nom)}")
+        sql = (f"SELECT {', '.join(champs)} FROM fichiers_importes_lignes f "
+               f"WHERE f.session_id = ? AND f.jeu = '{r.jeu}'")
+        origine = f"« {r.fichier} »" + (f", feuille « {r.feuille} »" if r.feuille else "")
+        jeux.append((str(r.jeu), f"tableau importé par l'utilisateur ({origine})", colonnes, sql))
+    return jeux
 
 
 def _valeurs(source, sql: str, session_id: int, jeu: JeuDeDonnees) -> None:
