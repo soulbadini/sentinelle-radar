@@ -273,10 +273,10 @@ TONS_STATUT = {"Terminée": "ok", "Réussie": "ok", "En cours": "encours", "À v
 # --------------------------------------------------------------------------- #
 DEFAUTS_FORM = {"f_nom": "", "f_objectif": "", "f_mots": [], "f_urls": "", "f_tableau": True, "f_dashboard": True,
                 "f_pdf": True, "f_synthese": False, "f_alerte": False, "f_alerte_prix": True, "f_seuil": 5,
-                "f_alerte_acteur": True, "f_langue": "fr", "f_pages": 10, "f_prof": 1, "f_presse": True,
+                "f_alerte_acteur": True, "f_pages": 10, "f_prof": 1, "f_presse": True,
                 "f_articles": 6, "f_ia": "auto", "f_visible": False, "f_robots": True,
                 "f_youtube": True, "f_wikipedia": True, "f_finance": False, "f_finance_noms": "",
-                "f_mes_sources": [], "f_uniquement": False}
+                "f_mes_sources": [], "f_uniquement": False, "f_documents": []}
 BIBLIOTHEQUE = Path(__file__).resolve().parent.parent / "data" / "sources_utilisateur.json"
 TOUTES = "Toutes mes sources"
 st.session_state.setdefault("page", "etudes")
@@ -286,6 +286,7 @@ st.session_state.setdefault("prepa", None)        # préparation de la vérifica
 st.session_state.setdefault("collecte", None)     # collecte en cours lancée depuis l'interface
 st.session_state.setdefault("demandes", {})       # historique des demandes, par collecte (session_id)
 st.session_state.setdefault("onglet_sources", None)
+st.session_state.setdefault("joints_v", 0)        # change la clé du champ « Joindre des fichiers » pour le vider
 for k, v in DEFAUTS_FORM.items():
     if k not in st.session_state:
         st.session_state[k] = v
@@ -333,20 +334,31 @@ def consigne_resume(objectif: str) -> str:
 # --------------------------------------------------------------------------- #
 # Données (avec cache, et tolérantes à une base occupée par une collecte)
 # --------------------------------------------------------------------------- #
-def mtime() -> float:
-    try:
-        return o.DB.stat().st_mtime
-    except OSError:
-        return 0.0
+def mtime() -> tuple:
+    """Empreinte de la base : date et taille de scraping.duckdb ET de son journal .wal.
+
+    Sur Docker Desktop pour Windows, DuckDB écrit d'abord dans scraping.duckdb.wal et la date de
+    scraping.duckdb ne change pas de façon fiable : on regarde donc les deux fichiers.
+    """
+    empreinte = []
+    for f in (o.DB, o.DB.with_name(o.DB.name + ".wal")):
+        try:
+            s = f.stat()
+            empreinte += [s.st_mtime, s.st_size]
+        except OSError:
+            empreinte += [0.0, 0]
+    return tuple(empreinte)
 
 
-@st.cache_data(show_spinner=False)
-def _collectes(_m: float) -> pd.DataFrame:
+# Attention : st.cache_data ignore les paramètres dont le nom commence par « _ ».
+# L'empreinte de la base doit donc s'appeler « empreinte » (et non « _m ») pour invalider le cache.
+@st.cache_data(show_spinner=False, ttl=30)
+def _collectes(empreinte: tuple) -> pd.DataFrame:
     return o.collectes()
 
 
-@st.cache_data(show_spinner=False)
-def _collecte(sid: int, _m: float) -> dict | None:
+@st.cache_data(show_spinner=False, ttl=30)
+def _collecte(sid: int, empreinte: tuple) -> dict | None:
     return o.charger_collecte(sid)
 
 
@@ -416,11 +428,16 @@ MENU = [("etudes", "Études"), ("analyses", "Analyses"), ("rapports", "Rapports"
 PAGES_FIL = {"nouvelle", "verification", "collecte", "etude"}
 
 
+def retirer_joints() -> None:
+    st.session_state.f_documents = []
+    st.session_state.joints_v += 1
+
+
 def ouvrir_nouvelle(**prefill) -> None:
     for k, v in DEFAUTS_FORM.items():
         st.session_state[k] = v
     defauts = o.lire_registre().get("defauts", {})
-    for k in ("f_pages", "f_prof", "f_langue", "f_presse", "f_articles"):
+    for k in ("f_pages", "f_prof", "f_presse", "f_articles"):
         if k in defauts:
             st.session_state[k] = defauts[k]
     for k, v in prefill.items():
@@ -758,13 +775,33 @@ def page_nouvelle() -> None:
                 b.button("Ajouter mes sources", icon=":material/library_add:", key="aller_biblio", width="stretch",
                          on_click=aller, args=("sources",), kwargs={"onglet_sources": "mes"})
 
-        with st.expander("**Options avancées** — langue, nombre de pages, presse"):
+        with st.container(key="card_fichiers"):
+            md(f'<div class="sr-h2">Joindre des fichiers <span style="font-weight:400;color:{DOUX}">· facultatif</span>'
+               '</div><div class="sr-cap">PDF (rapports, études) lus comme des pages ; CSV et Excel importés comme '
+               'tableaux de l\'étude, à interroger ensuite dans « Que voulez-vous savoir ou voir ? ».</div>')
+            envoyes = st.file_uploader("Joindre des fichiers", type=list(o.EXTENSIONS_JOINTES),
+                                       accept_multiple_files=True, key=f"f_televerses_{st.session_state.joints_v}",
+                                       label_visibility="collapsed")
+            if envoyes:  # sinon on garde les fichiers déjà joints (le champ se vide quand on change d'écran)
+                joints = []
+                for f in envoyes:
+                    try:
+                        joints.append(str(o.enregistrer_joint(f.name, f.getvalue(), f.file_id)))
+                    except (ValueError, OSError) as exc:
+                        st.warning(str(exc), icon=":material/warning:")
+                st.session_state.f_documents = joints
+            if st.session_state.f_documents:
+                a, b = st.columns([3, 1.3], vertical_alignment="center")
+                a.caption(f"{len(st.session_state.f_documents)} fichier(s) joint(s) : "
+                          + ", ".join(o.nom_joint(c) for c in st.session_state.f_documents))
+                b.button("Retirer les fichiers", icon=":material/delete:", key="retirer_joints", width="stretch",
+                         on_click=retirer_joints)
+
+        with st.expander("**Options avancées** — nombre de pages, presse, IA"):
             a, b, c = st.columns(3)
-            a.selectbox("Langue des sites", ["fr", "en"], key="f_langue",
-                        format_func=lambda x: {"fr": "Français", "en": "Anglais"}[x])
+            a.checkbox("Chercher aussi dans la presse (RSS, GDELT)", key="f_presse")
             b.slider("Pages max par site", 1, 50, key="f_pages")
             c.slider("Profondeur d'exploration", 0, 3, key="f_prof", help="0 = seulement les pages indiquées")
-            a.checkbox("Chercher aussi dans la presse (RSS, GDELT)", key="f_presse")
             b.slider("Articles de presse max", 0, 20, key="f_articles")
             c.selectbox("IA d'extraction", ["auto", "gemini", "ollama", "aucune"], key="f_ia")
             a.checkbox("Navigateur visible (sites protégés)", key="f_visible")
@@ -1038,33 +1075,8 @@ def lancer(p: dict, sites: list[dict], presse: bool) -> None:
     o.JOURNAUX.mkdir(parents=True, exist_ok=True)
     ident = datetime.now().strftime("%Y%m%d-%H%M%S")
     journal = o.JOURNAUX / f"collecte-{ident}.log"
-    cmd = [sys.executable, "-u", "-m", "radar.main", "--sujet", nom, "--objectif", p["objectif"],
-           "--mots-cles", ",".join(p["mots"]), "--profondeur", str(st.session_state.f_prof),
-           "--max-pages", str(st.session_state.f_pages), "--max-pages-ia", "15", "--ia", st.session_state.f_ia,
-           "--langue", st.session_state.f_langue, "--db", str(o.DB), "--rapport", "--export-csv"]
-    if urls:
-        cmd += ["--urls", ",".join(urls)]
-    if st.session_state.f_visible:
-        cmd.append("--headful")
-    if not st.session_state.f_robots:
-        cmd.append("--ignorer-robots")
-    # Options complémentaires : passées seulement si l'utilisateur a changé la case (sinon la consigne décide)
-    if not st.session_state.f_youtube:
-        cmd.append("--sans-youtube")
-    if not st.session_state.f_wikipedia:
-        cmd.append("--sans-wikipedia")
-    if st.session_state.f_finance:
-        cmd.append("--finance")
-        noms = [x.strip() for x in st.session_state.f_finance_noms.split(",") if x.strip()]
-        if noms:
-            cmd += ["--finance-noms", ",".join(noms)]
-    if st.session_state.f_mes_sources:
-        etiquettes = [x for x in st.session_state.f_mes_sources if x != TOUTES]
-        cmd += ["--mes-sources"] + ([] if TOUTES in st.session_state.f_mes_sources or not etiquettes
-                                    else [",".join(etiquettes)])
-        cmd += ["--bibliotheque", str(BIBLIOTHEQUE)]
-    if p.get("uniquement"):
-        cmd.append("--uniquement-mes-sources")
+    cmd = [sys.executable, "-u", "-m", "radar.main",
+           *o.commande_collecte(st.session_state, nom, p, urls, BIBLIOTHEQUE, TOUTES)]
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
     fichier = open(journal, "w", encoding="utf-8")
     processus()[ident] = subprocess.Popen(cmd, cwd=o.DOSSIER, env=env, stdout=fichier, stderr=subprocess.STDOUT)
@@ -1124,6 +1136,7 @@ def suivi_collecte() -> None:
                 o.ecrire_registre(reg)
 
     if not en_cours and code == 0:
+        st.cache_data.clear()  # la nouvelle étude doit apparaître tout de suite (liste et page de l'étude)
         aller("etude", etude=c["nom"], collecte_vue=None)
         st.rerun(scope="app")
 
@@ -2059,10 +2072,9 @@ def page_parametres() -> None:
         a, b = st.columns(2)
         pages = a.slider("Pages max par site", 1, 50, int(dft.get("f_pages", 10)))
         prof = b.slider("Profondeur", 0, 3, int(dft.get("f_prof", 1)))
-        langue = a.selectbox("Langue", ["fr", "en"], index=["fr", "en"].index(dft.get("f_langue", "fr")))
-        presse = b.checkbox("Chercher dans la presse", value=bool(dft.get("f_presse", True)))
+        presse = a.checkbox("Chercher dans la presse", value=bool(dft.get("f_presse", True)))
         if st.button("Enregistrer", type="primary", key="enr_defauts"):
-            reg["defauts"] = {"f_pages": pages, "f_prof": prof, "f_langue": langue, "f_presse": presse}
+            reg["defauts"] = {"f_pages": pages, "f_prof": prof, "f_presse": presse}
             o.ecrire_registre(reg)
             st.toast("Valeurs par défaut enregistrées.", icon=":material/check:")
     st.write("")

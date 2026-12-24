@@ -344,40 +344,52 @@ class Crawler:
         self.urls_pdf: List[str] = []    # PDF choisis sur les sites (max_pdf_par_site), à lire après le crawl
 
     async def executer(self, urls: List[str]) -> List[PageScrapee]:
+        """Un crawl par site : les adresses d'un même site (articles de presse…) partagent la limite de pages."""
+        sites: Dict[str, List[str]] = {}
+        for url in urls:
+            url = normaliser_url(url if "://" in url else f"https://{url}")
+            sites.setdefault(domaine_de(url), []).append(url)
+
         async with NavigateurFurtif(self.cfg) as nav:
             semaphore = asyncio.Semaphore(max(1, self.cfg.concurrence_sites))
 
-            async def borne(url):
+            async def borne(adresses):
                 async with semaphore:
-                    return await self._crawler_site(nav, url)
+                    return await self._crawler_site(nav, adresses)
 
-            resultats = await asyncio.gather(*(borne(u) for u in urls), return_exceptions=True)
+            resultats = await asyncio.gather(*(borne(a) for a in sites.values()), return_exceptions=True)
 
         pages: List[PageScrapee] = []
-        for url, res in zip(urls, resultats):
+        for domaine, res in zip(sites, resultats):
             if isinstance(res, Exception):
-                log.error("Échec du crawl de %s : %s", url, res)
+                log.error("Échec du crawl de %s : %s", domaine, res)
             else:
                 pages.extend(res)
         return pages
 
-    async def _crawler_site(self, nav: NavigateurFurtif, url_racine: str) -> List[PageScrapee]:
-        url_racine = normaliser_url(url_racine if "://" in url_racine else f"https://{url_racine}")
-        domaine = domaine_de(url_racine)
+    async def _crawler_site(self, nav: NavigateurFurtif, urls_racines) -> List[PageScrapee]:
+        """`urls_racines` : adresse(s) de départ d'un même site. Elles sont toutes lues, en premier."""
+        if isinstance(urls_racines, str):
+            urls_racines = [urls_racines]
+        departs = list(dict.fromkeys(normaliser_url(u if "://" in u else f"https://{u}") for u in urls_racines))
+        racines = {u: u for u in departs}        # page -> adresse de départ qui y a mené
+        limite = max(self.cfg.max_pages_par_site, len(departs))
+        domaine = domaine_de(departs[0])
         log.info("=== Début du site %s ===", domaine)
 
         # File de priorité : (-score, ordre, url, profondeur). Les URLs fournies passent en premier.
         compteur = itertools.count()
-        file = [(-1e9, next(compteur), url_racine, 0)]
-        vus = {url_racine}
+        file = [(-1e9, next(compteur), u, 0) for u in departs]
+        vus = set(departs)
         pages: List[PageScrapee] = []
         hashes = set()
         collecte_pdf = CollectePdf(self.scoreur, domaine) if self.cfg.max_pdf_par_site else None
         contexte = await nav.nouveau_contexte()
 
         try:
-            while file and len(pages) < self.cfg.max_pages_par_site:
+            while file and len(pages) < limite:
                 _, _, url, profondeur = heapq.heappop(file)
+                url_racine = racines[url]
 
                 if self.cfg.respecter_robots and not self.robots.autorise(url):
                     log.info("robots.txt interdit : %s", url)
@@ -422,6 +434,7 @@ class Crawler:
                     if profondeur < self.cfg.profondeur_max:
                         self._ajouter_liens(file, compteur, vus, liens, domaine, profondeur + 1, pertinente)
 
+                racines.update({u: url_racine for u in vus if u not in racines})    # liens de cette page
                 pages.append(page)
                 log.info("[%s] p=%d | %s | %s | %d mots", domaine, profondeur, res.statut,
                          page.url_source, len(page.contenu_markdown.split()))

@@ -27,6 +27,8 @@ DOSSIER = Path(__file__).resolve().parent.parent          # racine du dépôt
 DB = DOSSIER / "data" / "scraping.duckdb"
 REGISTRE = DOSSIER / "data" / "interface.json"             # réglages de l'interface (hors base)
 JOURNAUX = DOSSIER / "data" / "collectes"                  # journaux des collectes lancées depuis l'interface
+JOINTS = DOSSIER / "data" / "joints"                      # fichiers joints depuis « Nouvelle étude »
+EXTENSIONS_JOINTES = ("pdf", "csv", "tsv", "txt", "xlsx", "xlsm")  # lus par sources/documents et sources/fichiers
 
 
 # --------------------------------------------------------------------------- #
@@ -293,6 +295,19 @@ def problemes_qualite(c: dict, journal: str = "", masquees: list[str] | None = N
             pbs.append({"gravite": "erreur", "titre": "Extraction arrêtée : quota Gemini atteint",
                         "texte": f"La collecte a réussi, mais {echecs} page(s) n'ont pas été analysées par l'IA. "
                                  "Le quota gratuit se recharge chaque jour.", "action": "relancer"})
+    termine = pd.notna(getattr(s, "date_fin", None))
+    if schema and donnees.empty and termine and not any(p["gravite"] == "erreur" for p in pbs):
+        bloquees = int(pages.bloque.sum()) if not pages.empty and "bloque" in pages else 0
+        if pages.empty:
+            cause = "Aucune page n'a pu être lue : vérifiez les adresses des sites."
+        elif bloquees == len(pages):
+            cause = "Toutes les pages visitées étaient bloquées par un anti-robot."
+        else:
+            cause = ("Les pages visitées ne contiennent sans doute pas les informations demandées. Donnez l'adresse "
+                     "d'une page de catégorie plutôt que la page d'accueil, ou ajustez les mots-clés.")
+        pbs.append({"gravite": "erreur", "titre": "0 ligne extraite",
+                    "texte": f"La collecte est terminée ({len(pages)} page(s) visitée(s)), mais l'IA n'a extrait "
+                             f"aucune ligne. {cause}", "action": "options"})
     rem = remplissage(donnees, schema)
     vides = [r.colonne for r in rem.itertuples() if r.part < 0.2 and r.colonne not in masquees]
     if vides and not donnees.empty:
@@ -622,3 +637,67 @@ def constats(c: dict) -> list[str]:
         if bloques.any():
             points.append("Sites protégés (accès refusé) : " + ", ".join(bloques[bloques].index) + ".")
     return points
+
+
+def commande_collecte(etat, nom: str, p: dict, urls: list[str], bibliotheque: Path, toutes: str) -> list[str]:
+    """Arguments passés à « python -m radar.main » pour une collecte lancée depuis l'interface.
+
+    `etat` est st.session_state (ou un simple dict dans les tests). La fonction ne lance rien :
+    tests/test_app_commande.py vérifie que radar.main accepte chaque option produite ici.
+    """
+    cmd = ["--sujet", nom, "--objectif", p["objectif"],
+           "--mots-cles", ",".join(p["mots"]), "--profondeur", str(etat["f_prof"]),
+           "--max-pages", str(etat["f_pages"]), "--max-pages-ia", "15", "--ia", etat["f_ia"],
+           "--db", str(DB), "--rapport", "--export-csv"]
+    if urls:
+        cmd += ["--urls", ",".join(urls)]
+    if etat["f_visible"]:
+        cmd.append("--headful")
+    if not etat["f_robots"]:
+        cmd.append("--ignorer-robots")
+    # Options complémentaires : passées seulement si l'utilisateur a changé la case (sinon la consigne décide)
+    if not etat["f_youtube"]:
+        cmd.append("--sans-youtube")
+    if not etat["f_wikipedia"]:
+        cmd.append("--sans-wikipedia")
+    if etat["f_finance"]:
+        cmd.append("--finance")
+        noms = [x.strip() for x in etat["f_finance_noms"].split(",") if x.strip()]
+        if noms:
+            cmd += ["--finance-noms", ",".join(noms)]
+    if etat["f_mes_sources"]:
+        etiquettes = [x for x in etat["f_mes_sources"] if x != toutes]
+        cmd += ["--mes-sources"] + ([] if toutes in etat["f_mes_sources"] or not etiquettes
+                                    else [",".join(etiquettes)])
+        cmd += ["--bibliotheque", str(bibliotheque)]
+    if p.get("uniquement"):
+        cmd.append("--uniquement-mes-sources")
+    documents = [str(x) for x in (etat.get("f_documents") or [])]
+    if documents:  # PDF lus comme des pages, CSV/Excel importés comme tableaux de l'étude
+        cmd += ["--documents", *documents]
+    return cmd
+
+
+def enregistrer_joint(nom: str, contenu: bytes, ident: str = "", dossier: Path | None = None) -> Path:
+    """Copie sur disque d'un fichier joint depuis l'interface, pour --documents ; renvoie son chemin.
+
+    Le nom vient du navigateur : on n'en garde que la partie finale, sans accents ni caractères spéciaux.
+    ValueError si l'extension n'est pas lue par radar.main."""
+    dossier = Path(dossier) if dossier else JOINTS
+    base = sans_accents(Path(str(nom).replace("\\", "/")).name)
+    sur = re.sub(r"[^\w.\-]+", "_", base).strip("._") or "fichier"
+    ext = Path(sur).suffix.lower().lstrip(".")
+    if ext not in EXTENSIONS_JOINTES:
+        raise ValueError(f"« {Path(str(nom)).name} » : format non pris en charge (PDF, CSV ou Excel .xlsx).")
+    prefixe = re.sub(r"[^A-Za-z0-9\-]+", "", str(ident))[:12] or "joint"
+    cible = dossier / f"{prefixe}__{sur}"  # préfixe : deux fichiers de même nom ne s'écrasent pas
+    if not (cible.exists() and cible.stat().st_size == len(contenu)):  # pas de réécriture à chaque rafraîchissement
+        dossier.mkdir(parents=True, exist_ok=True)
+        cible.write_bytes(contenu)
+    return cible
+
+
+def nom_joint(chemin) -> str:
+    """Nom affiché d'un fichier joint (sans le préfixe ajouté par enregistrer_joint)."""
+    nom = Path(str(chemin)).name
+    return nom.split("__", 1)[1] if "__" in nom else nom
