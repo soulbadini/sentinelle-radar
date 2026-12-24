@@ -86,6 +86,8 @@ h1, h2, h3, h4 {{ color: {TEXTE}; letter-spacing: -0.01em; }}
 [class*="st-key-nav_"] button {{ border: none !important; background: transparent; color: #374151; font-weight: 500;
     padding: 6px 14px; border-radius: 10px; }}
 [class*="st-key-nav_"] button:hover {{ background: #F3F4F6; color: {TEXTE}; }}
+.st-key-srmenu, .st-key-sractions {{ flex-wrap: nowrap !important; }}
+.st-key-srmenu button p, .st-key-sractions button p, .st-key-filtre_etudes button p {{ white-space: nowrap; }}
 .st-key-srfil {{ flex-wrap: nowrap !important; align-items: center !important; min-width: 0; }}
 .st-key-srfil .stMarkdown, .st-key-srfil [data-testid="stMarkdownContainer"] {{ margin: 0 !important; }}
 .st-key-srfil [data-testid="stElementContainer"] {{ width: auto !important; }}
@@ -504,21 +506,25 @@ def barre_haut() -> None:
             if page in ("nouvelle", "verification"):
                 c[-1].button("Annuler", key="nav_annuler", on_click=aller, args=("etudes",))
             return
-        c = st.columns([2.1] + [0.95, 1.1, 1.1, 1.05, 1.25] + [1.6, 0.6, 1.75], vertical_alignment="center", gap="small")
+        # Menu et actions dans des rangées souples : chaque bouton prend la largeur de son libellé (plus de « Analys… »)
+        c = st.columns([2.1, 6.2, 2.7], vertical_alignment="center", gap="small")
         c[0].markdown(f'<div class="sr-marque">{logo(32)}{NOM_APP}</div>', unsafe_allow_html=True)
-        for col, (cle, lib) in zip(c[1:6], MENU):
-            col.button(lib, key=f"nav_{cle}", on_click=aller, args=(cle,))
+        with c[1].container(horizontal=True, vertical_alignment="center", gap="small", key="srmenu"):
+            for cle, lib in MENU:
+                st.button(lib, key=f"nav_{cle}", on_click=aller, args=(cle,))
+        actions = c[2].container(horizontal=True, horizontal_alignment="right", vertical_alignment="center",
+                                 gap="small", key="sractions")
         md(f"""<style>.st-key-nav_{page} button {{ background: {ACCENT_CLAIR} !important; color: {ACCENT} !important;
             font-weight: 600 !important; }}</style>""")
         recentes = [a for a in ALERTES if pd.Timestamp(a["date"]) >= pd.Timestamp.now() - pd.Timedelta(days=7)]
-        with c[7].popover(str(len(recentes)) if recentes else "", icon=":material/notifications:"):
+        with actions.popover(str(len(recentes)) if recentes else "", icon=":material/notifications:"):
             st.markdown("**Alertes des 7 derniers jours**")
             for a in recentes[:8] or []:
                 st.markdown(f"**{a['titre']}** — {a['texte']}  \n:gray[{a['etude']} · {o.il_y_a(a['date'])}]")
             if not recentes:
                 st.caption("Aucune alerte.")
-        c[8].button("Nouvelle étude", icon=":material/add:", type="primary", key="btn_nouvelle_haut",
-                    on_click=ouvrir_nouvelle, width="stretch")
+        actions.button("Nouvelle étude", icon=":material/add:", type="primary", key="btn_nouvelle_haut",
+                       on_click=ouvrir_nouvelle)
 
 
 # --------------------------------------------------------------------------- #
@@ -591,16 +597,16 @@ def page_etudes() -> None:
                     icon=":material/hourglass_top:")
         accueil_vide()
         return
-    g, d = st.columns([1.3, 1.25], vertical_alignment="bottom")
+    g, d = st.columns([1.1, 1.45], vertical_alignment="bottom")
     with g:
         titre("Mes études", "Suivez vos concurrents : chaque étude part d'un objectif, de mots-clés ou de sites.")
     statuts = ETUDES.apply(lambda r: o.statut_etude(r)[0], axis=1)
     with d:
-        c1, c2 = st.columns([1, 1.45], vertical_alignment="bottom")
-        q = c1.text_input("Rechercher", placeholder="Rechercher une étude, un site…", label_visibility="collapsed",
+        rangee = st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="bottom", gap="small")
+        q = rangee.text_input("Rechercher", placeholder="Rechercher une étude, un site…", label_visibility="collapsed",
                           key="q_etudes")
         n_cours, n_verif = int((statuts == "En cours").sum()), int(statuts.isin(["À vérifier", "Échec"]).sum())
-        filtre = c2.segmented_control("Filtre", [f"Toutes ({len(ETUDES)})", f"En cours ({n_cours})",
+        filtre = rangee.segmented_control("Filtre", [f"Toutes ({len(ETUDES)})", f"En cours ({n_cours})",
                                                  f"À vérifier ({n_verif})"], default=f"Toutes ({len(ETUDES)})",
                                       label_visibility="collapsed", key="filtre_etudes")
     if BASE_OCCUPEE or collecte_active():
