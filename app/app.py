@@ -86,9 +86,23 @@ h1, h2, h3, h4 {{ color: {TEXTE}; letter-spacing: -0.01em; }}
 [class*="st-key-nav_"] button {{ border: none !important; background: transparent; color: #374151; font-weight: 500;
     padding: 6px 14px; border-radius: 10px; }}
 [class*="st-key-nav_"] button:hover {{ background: #F3F4F6; color: {TEXTE}; }}
-[class*="st-key-lien_fil"] {{ padding-top: 7px; }}
-.sr-fil {{ display: flex; align-items: center; gap: 8px; font-size: .95rem; color: {DOUX}; white-space: nowrap; }}
+.st-key-srfil {{ flex-wrap: nowrap !important; align-items: center !important; min-width: 0; }}
+.st-key-srfil .stMarkdown, .st-key-srfil [data-testid="stMarkdownContainer"] {{ margin: 0 !important; }}
+.st-key-srfil [data-testid="stElementContainer"] {{ width: auto !important; }}
+.sr-fil {{ display: flex; align-items: center; gap: 8px; font-size: .95rem; color: {DOUX}; white-space: nowrap;
+    line-height: 38px; }}
+.sr-fil b {{ display: inline-block; max-width: 560px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }}
 .sr-fil a, .sr-lien {{ color: {ACCENT}; text-decoration: underline; }}
+/* animation pendant la collecte : le logo tourne, une onde part du centre */
+.sr-radar {{ display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-bottom: 10px;
+    color: {DOUX}; font-size: .9rem; }}
+.sr-radar .disque {{ position: relative; width: 56px; height: 56px; display: grid; place-items: center; }}
+.sr-radar .disque svg {{ animation: sr-tour 2.4s linear infinite; transform-origin: 50% 50%; }}
+.sr-radar .disque::before {{ content: ""; position: absolute; inset: 0; border-radius: 50%;
+    border: 2px solid {ACCENT}; opacity: 0; animation: sr-onde 2.4s ease-out infinite; }}
+@keyframes sr-tour {{ from {{ transform: rotate(0deg); }} to {{ transform: rotate(360deg); }} }}
+@keyframes sr-onde {{ 0% {{ transform: scale(.6); opacity: .55; }} 100% {{ transform: scale(1.35); opacity: 0; }} }}
+@media (prefers-reduced-motion: reduce) {{ .sr-radar .disque svg, .sr-radar .disque::before {{ animation: none; }} }}
 .sr-fil b {{ color: {TEXTE}; font-weight: 600; }}
 
 /* boutons */
@@ -475,17 +489,18 @@ def barre_haut() -> None:
             if page in ("collecte", "etude"):
                 nom = st.session_state.etude or (st.session_state.collecte or {}).get("nom", "Étude")
                 fil.append((None, nom))
-            c = st.columns([2.2, 0.7] + [1.3] * (len(fil) - 1) + [6 - 1.3 * (len(fil) - 1), 1.1],
-                           vertical_alignment="center")
+            # Fil d'Ariane sur une ligne : chaque élément prend sa largeur, quel que soit le nom de l'étude
+            c = st.columns([2.2, 8.9, 1.1], vertical_alignment="center")
             c[0].markdown(f'<div class="sr-marque">{logo(32)}{NOM_APP}</div>', unsafe_allow_html=True)
-            for i, (cible, lib) in enumerate(fil):
-                col = c[1 + i]
-                dernier = i == len(fil) - 1
-                if dernier:
-                    col.markdown(f'<div class="sr-fil">/&nbsp; <b>{e(lib)}</b></div>' if i else
-                                 f'<div class="sr-fil"><b>{e(lib)}</b></div>', unsafe_allow_html=True)
-                else:
-                    col.button(lib, key=f"lien_fil_{i}", on_click=aller, args=(cible,))
+            with c[1].container(horizontal=True, vertical_alignment="center", gap="small", key="srfil"):
+                for i, (cible, lib) in enumerate(fil):
+                    if i:
+                        st.markdown('<div class="sr-fil">/</div>', unsafe_allow_html=True, width="content")
+                    if i == len(fil) - 1:
+                        st.markdown(f'<div class="sr-fil" title="{e(lib)}"><b>{e(lib)}</b></div>',
+                                    unsafe_allow_html=True, width="content")
+                    else:
+                        st.button(lib, key=f"lien_fil_{i}", on_click=aller, args=(cible,))
             if page in ("nouvelle", "verification"):
                 c[-1].button("Annuler", key="nav_annuler", on_click=aller, args=("etudes",))
             return
@@ -1159,6 +1174,9 @@ def suivi_collecte() -> None:
         if etat["consigne"]:
             st.caption(f"Options retenues : {etat['consigne']}")
     if en_cours:
+        # contenu fixe : le fragment se rafraîchit toutes les 2 s sans relancer l'animation
+        b.markdown(f'<div class="sr-radar"><span>Collecte en cours</span><div class="disque">{logo(44)}</div></div>',
+                   unsafe_allow_html=True)
         if b.button("Arrêter la collecte", key="danger_arreter", width="stretch"):
             proc.terminate()
             c["arret"] = True
