@@ -192,6 +192,54 @@ def test_page_hors_sujet_ne_fait_pas_suivre_ses_liens():
 
 
 # --------------------------------------------------------------------------- #
+# Plusieurs adresses de départ sur le même site (articles de presse)
+# --------------------------------------------------------------------------- #
+def explorer_plusieurs(monkeypatch, departs, **options):
+    site = FauxSite(boutique())
+
+    class Navigateur:
+        def __init__(self, cfg):
+            pass
+
+        async def __aenter__(self):
+            return site
+
+        async def __aexit__(self, *exc):
+            pass
+
+    monkeypatch.setattr(scraper, "NavigateurFurtif", Navigateur)
+    cfg = ScraperConfig(delai_min=0, delai_max=0, respecter_robots=False, tentatives=1, **options)
+    pages = asyncio.run(Crawler(cfg, ScoreurPertinence("prix des PC portables", ["pc portable"])).executer(departs))
+    return pages, site.visitees
+
+
+def test_limite_partagee_entre_les_adresses_d_un_site(monkeypatch):
+    """Avant : 7 pages pour une limite de 3, dont deux visitées deux fois (« 72 / 60 » dans l'interface)."""
+    pages, visitees = explorer_plusieurs(monkeypatch, [LISTE, PRODUITS[0]], max_pages_par_site=3)
+    assert len(pages) == 3 and len(visitees) == len(set(visitees))
+    assert visitees[:2] == [LISTE, PRODUITS[0]]                     # adresses fournies lues en premier
+
+
+def test_toutes_les_adresses_fournies_sont_lues(monkeypatch):
+    """Même si elles sont plus nombreuses que la limite ; une adresse donnée deux fois est lue une fois."""
+    departs = PRODUITS[:4] + [PRODUITS[0] + "/"]
+    _, visitees = explorer_plusieurs(monkeypatch, departs, max_pages_par_site=2)
+    assert visitees == PRODUITS[:4]
+
+
+def test_page_rattachee_a_l_adresse_de_depart_qui_y_mene(monkeypatch):
+    pages, _ = explorer_plusieurs(monkeypatch, [PRODUITS[0], LISTE], max_pages_par_site=25)
+    racine = {p.url_source: p.url_racine for p in pages}
+    assert racine[PRODUITS[0]] == PRODUITS[0]
+    assert racine[PRODUITS[1]] == LISTE and racine[PRODUITS_2[0]] == LISTE    # par LISTE, puis sa page 2
+
+
+def test_deux_sites_ont_chacun_leur_limite(monkeypatch):
+    pages, visitees = explorer_plusieurs(monkeypatch, [LISTE, "https://autre.test/"], max_pages_par_site=3)
+    assert len([u for u in visitees if u.startswith(S)]) == 3 and "https://autre.test/" in visitees
+
+
+# --------------------------------------------------------------------------- #
 # Règles élémentaires
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("url, texte", [
