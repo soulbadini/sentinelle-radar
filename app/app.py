@@ -86,9 +86,25 @@ h1, h2, h3, h4 {{ color: {TEXTE}; letter-spacing: -0.01em; }}
 [class*="st-key-nav_"] button {{ border: none !important; background: transparent; color: #374151; font-weight: 500;
     padding: 6px 14px; border-radius: 10px; }}
 [class*="st-key-nav_"] button:hover {{ background: #F3F4F6; color: {TEXTE}; }}
-[class*="st-key-lien_fil"] {{ padding-top: 7px; }}
-.sr-fil {{ display: flex; align-items: center; gap: 8px; font-size: .95rem; color: {DOUX}; white-space: nowrap; }}
+.st-key-srmenu, .st-key-sractions {{ flex-wrap: nowrap !important; }}
+.st-key-srmenu button p, .st-key-sractions button p, .st-key-filtre_etudes button p {{ white-space: nowrap; }}
+.st-key-srfil {{ flex-wrap: nowrap !important; align-items: center !important; min-width: 0; }}
+.st-key-srfil .stMarkdown, .st-key-srfil [data-testid="stMarkdownContainer"] {{ margin: 0 !important; }}
+.st-key-srfil [data-testid="stElementContainer"] {{ width: auto !important; }}
+.sr-fil {{ display: flex; align-items: center; gap: 8px; font-size: .95rem; color: {DOUX}; white-space: nowrap;
+    line-height: 38px; }}
+.sr-fil b {{ display: inline-block; max-width: 560px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }}
 .sr-fil a, .sr-lien {{ color: {ACCENT}; text-decoration: underline; }}
+/* animation pendant la collecte : le logo tourne, une onde part du centre */
+.sr-radar {{ display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-bottom: 10px;
+    color: {DOUX}; font-size: .9rem; }}
+.sr-radar .disque {{ position: relative; width: 56px; height: 56px; display: grid; place-items: center; }}
+.sr-radar .disque svg {{ animation: sr-tour 2.4s linear infinite; transform-origin: 50% 50%; }}
+.sr-radar .disque::before {{ content: ""; position: absolute; inset: 0; border-radius: 50%;
+    border: 2px solid {ACCENT}; opacity: 0; animation: sr-onde 2.4s ease-out infinite; }}
+@keyframes sr-tour {{ from {{ transform: rotate(0deg); }} to {{ transform: rotate(360deg); }} }}
+@keyframes sr-onde {{ 0% {{ transform: scale(.6); opacity: .55; }} 100% {{ transform: scale(1.35); opacity: 0; }} }}
+@media (prefers-reduced-motion: reduce) {{ .sr-radar .disque svg, .sr-radar .disque::before {{ animation: none; }} }}
 .sr-fil b {{ color: {TEXTE}; font-weight: 600; }}
 
 /* boutons */
@@ -475,35 +491,40 @@ def barre_haut() -> None:
             if page in ("collecte", "etude"):
                 nom = st.session_state.etude or (st.session_state.collecte or {}).get("nom", "Étude")
                 fil.append((None, nom))
-            c = st.columns([2.2, 0.7] + [1.3] * (len(fil) - 1) + [6 - 1.3 * (len(fil) - 1), 1.1],
-                           vertical_alignment="center")
+            # Fil d'Ariane sur une ligne : chaque élément prend sa largeur, quel que soit le nom de l'étude
+            c = st.columns([2.2, 8.9, 1.1], vertical_alignment="center")
             c[0].markdown(f'<div class="sr-marque">{logo(32)}{NOM_APP}</div>', unsafe_allow_html=True)
-            for i, (cible, lib) in enumerate(fil):
-                col = c[1 + i]
-                dernier = i == len(fil) - 1
-                if dernier:
-                    col.markdown(f'<div class="sr-fil">/&nbsp; <b>{e(lib)}</b></div>' if i else
-                                 f'<div class="sr-fil"><b>{e(lib)}</b></div>', unsafe_allow_html=True)
-                else:
-                    col.button(lib, key=f"lien_fil_{i}", on_click=aller, args=(cible,))
+            with c[1].container(horizontal=True, vertical_alignment="center", gap="small", key="srfil"):
+                for i, (cible, lib) in enumerate(fil):
+                    if i:
+                        st.markdown('<div class="sr-fil">/</div>', unsafe_allow_html=True, width="content")
+                    if i == len(fil) - 1:
+                        st.markdown(f'<div class="sr-fil" title="{e(lib)}"><b>{e(lib)}</b></div>',
+                                    unsafe_allow_html=True, width="content")
+                    else:
+                        st.button(lib, key=f"lien_fil_{i}", on_click=aller, args=(cible,))
             if page in ("nouvelle", "verification"):
                 c[-1].button("Annuler", key="nav_annuler", on_click=aller, args=("etudes",))
             return
-        c = st.columns([2.1] + [0.95, 1.1, 1.1, 1.05, 1.25] + [1.6, 0.6, 1.75], vertical_alignment="center", gap="small")
+        # Menu et actions dans des rangées souples : chaque bouton prend la largeur de son libellé (plus de « Analys… »)
+        c = st.columns([2.1, 6.2, 2.7], vertical_alignment="center", gap="small")
         c[0].markdown(f'<div class="sr-marque">{logo(32)}{NOM_APP}</div>', unsafe_allow_html=True)
-        for col, (cle, lib) in zip(c[1:6], MENU):
-            col.button(lib, key=f"nav_{cle}", on_click=aller, args=(cle,))
+        with c[1].container(horizontal=True, vertical_alignment="center", gap="small", key="srmenu"):
+            for cle, lib in MENU:
+                st.button(lib, key=f"nav_{cle}", on_click=aller, args=(cle,))
+        actions = c[2].container(horizontal=True, horizontal_alignment="right", vertical_alignment="center",
+                                 gap="small", key="sractions")
         md(f"""<style>.st-key-nav_{page} button {{ background: {ACCENT_CLAIR} !important; color: {ACCENT} !important;
             font-weight: 600 !important; }}</style>""")
         recentes = [a for a in ALERTES if pd.Timestamp(a["date"]) >= pd.Timestamp.now() - pd.Timedelta(days=7)]
-        with c[7].popover(str(len(recentes)) if recentes else "", icon=":material/notifications:"):
+        with actions.popover(str(len(recentes)) if recentes else "", icon=":material/notifications:"):
             st.markdown("**Alertes des 7 derniers jours**")
             for a in recentes[:8] or []:
                 st.markdown(f"**{a['titre']}** — {a['texte']}  \n:gray[{a['etude']} · {o.il_y_a(a['date'])}]")
             if not recentes:
                 st.caption("Aucune alerte.")
-        c[8].button("Nouvelle étude", icon=":material/add:", type="primary", key="btn_nouvelle_haut",
-                    on_click=ouvrir_nouvelle, width="stretch")
+        actions.button("Nouvelle étude", icon=":material/add:", type="primary", key="btn_nouvelle_haut",
+                       on_click=ouvrir_nouvelle)
 
 
 # --------------------------------------------------------------------------- #
@@ -576,16 +597,16 @@ def page_etudes() -> None:
                     icon=":material/hourglass_top:")
         accueil_vide()
         return
-    g, d = st.columns([1.3, 1.25], vertical_alignment="bottom")
+    g, d = st.columns([1.1, 1.45], vertical_alignment="bottom")
     with g:
         titre("Mes études", "Suivez vos concurrents : chaque étude part d'un objectif, de mots-clés ou de sites.")
     statuts = ETUDES.apply(lambda r: o.statut_etude(r)[0], axis=1)
     with d:
-        c1, c2 = st.columns([1, 1.45], vertical_alignment="bottom")
-        q = c1.text_input("Rechercher", placeholder="Rechercher une étude, un site…", label_visibility="collapsed",
+        rangee = st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="bottom", gap="small")
+        q = rangee.text_input("Rechercher", placeholder="Rechercher une étude, un site…", label_visibility="collapsed",
                           key="q_etudes")
         n_cours, n_verif = int((statuts == "En cours").sum()), int(statuts.isin(["À vérifier", "Échec"]).sum())
-        filtre = c2.segmented_control("Filtre", [f"Toutes ({len(ETUDES)})", f"En cours ({n_cours})",
+        filtre = rangee.segmented_control("Filtre", [f"Toutes ({len(ETUDES)})", f"En cours ({n_cours})",
                                                  f"À vérifier ({n_verif})"], default=f"Toutes ({len(ETUDES)})",
                                       label_visibility="collapsed", key="filtre_etudes")
     if BASE_OCCUPEE or collecte_active():
@@ -745,10 +766,10 @@ def page_nouvelle() -> None:
             md('<div class="sr-h2"><span class="n">3</span>Où chercher ?</div>'
                '<div class="sr-cap">Les sites, la presse et les sources ci-dessous s\'ajoutent à ceux de l\'étape 1.</div>')
             a, b, c = st.columns(3)
-            a.checkbox("Vidéos YouTube", key="f_youtube", help="Vidéos et commentaires. Il faut YOUTUBE_API_KEY dans .env.")
+            a.checkbox("Vidéos YouTube", key="f_youtube", help="Vidéos et commentaires. Nécessite une clé YouTube (voir Paramètres).")
             b.checkbox("Articles Wikipédia", key="f_wikipedia", help="Introduction et pages vues des articles.")
             c.checkbox("Données boursières des concurrents", key="f_finance",
-                       help="Cours de bourse par Alpha Vantage. Il faut ALPHAVANTAGE_API_KEY dans .env.")
+                       help="Cours de bourse par Alpha Vantage. Nécessite une clé Alpha Vantage (voir Paramètres).")
             if st.session_state.f_finance:
                 st.text_input("Entreprises cotées (facultatif)", key="f_finance_noms",
                               placeholder="ex : Tesla, Jumia — vide : l'IA propose les concurrents cotés")
@@ -1159,6 +1180,9 @@ def suivi_collecte() -> None:
         if etat["consigne"]:
             st.caption(f"Options retenues : {etat['consigne']}")
     if en_cours:
+        # contenu fixe : le fragment se rafraîchit toutes les 2 s sans relancer l'animation
+        b.markdown(f'<div class="sr-radar"><span>Collecte en cours</span><div class="disque">{logo(44)}</div></div>',
+                   unsafe_allow_html=True)
         if b.button("Arrêter la collecte", key="danger_arreter", width="stretch"):
             proc.terminate()
             c["arret"] = True
@@ -1326,7 +1350,7 @@ def traiter_demande(texte: str, sid: int) -> dict:
         type_ = classer_sans_ia(texte)
         entree["type"] = type_
         if type_ != "tableau" and type_ != "etude":
-            entree.update(type="erreur", message="Aucune IA disponible : vérifiez GEMINI_API_KEY dans le fichier .env. "
+            entree.update(type="erreur", message="Aucune IA disponible : aucune clé Gemini n'est configurée. "
                                                  "Sans IA, seuls les tableaux de bord par défaut sont possibles.")
             return entree
     else:
@@ -1363,7 +1387,7 @@ def message_demande(exc: Exception) -> str:
     if "429" in t or "quota" in t or "resource_exhausted" in t:
         return "Le quota gratuit de Gemini est atteint. Réessayez dans quelques minutes."
     if "api key" in t or "api_key" in t or "401" in t or "403" in t:
-        return "La clé Gemini est refusée. Vérifiez GEMINI_API_KEY dans le fichier .env (Paramètres)."
+        return "La clé Gemini est refusée. Contactez l'administrateur de l'application."
     if "timeout" in t or "timed out" in t:
         return "L'IA a mis trop de temps à répondre. Réessayez, ou reformulez la demande plus simplement."
     return f"La demande n'a pas pu être traitée : {exc}"
@@ -2055,16 +2079,12 @@ def page_parametres() -> None:
             md(badge(f"Gemini configuré · modèle {os.environ.get('GEMINI_MODEL', 'flash')}", "ok"))
         else:
             md(badge("Aucune clé Gemini", "erreur"))
-        st.caption("Pour changer de clé : ouvrez le fichier .env à la racine du dépôt, remplacez la valeur de "
-                   "GEMINI_API_KEY, enregistrez, puis redémarrez l'application. La clé n'est jamais affichée ici.")
-        st.link_button("Créer une clé sur Google AI Studio", "https://aistudio.google.com/apikey",
-                       icon=":material/key:")
+        st.caption("La clé est configurée par l'administrateur de l'application. Elle n'est jamais affichée ici.")
         md('<div style="margin-top:14px"><b>Sources par API</b></div>')
         for var, nom in (("YOUTUBE_API_KEY", "YouTube"), ("ALPHAVANTAGE_API_KEY", "Données boursières (Alpha Vantage)")):
             ok = bool(os.environ.get(var, "").strip())
             md(f'<div style="margin:6px 0">{badge(f"{nom} : " + ("clé configurée" if ok else "pas de clé, source ignorée"), "ok" if ok else "gris")}</div>')
-        st.caption("Clés facultatives, chacune dans le fichier .env (YOUTUBE_API_KEY, ALPHAVANTAGE_API_KEY). "
-                   "Voir docs/sources.md.")
+        st.caption("Sources facultatives : sans clé, elles sont simplement ignorées.")
     with d.container(key="card_defauts"):
         md('<div class="sr-h2" style="margin-bottom:10px">Collecte par défaut</div>')
         reg = o.lire_registre()

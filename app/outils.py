@@ -287,7 +287,7 @@ def problemes_qualite(c: dict, journal: str = "", masquees: list[str] | None = N
                     "titre": "Extraction impossible : quota Gemini atteint" if quota else "L'IA n'a pas répondu",
                     "texte": ("La collecte a réussi, mais les pages n'ont pas été analysées par l'IA. "
                               + ("Le quota gratuit se recharge chaque jour." if quota else
-                                 "Vérifiez la clé Gemini dans le fichier .env.")),
+                                 "La clé Gemini est peut-être absente ou invalide.")),
                     "action": "relancer"})
     elif "quota" in j or "429" in j:
         echecs = len(re.findall(r"\[ia \d+/\d+\] échec", j))
@@ -455,7 +455,7 @@ def message_erreur(journal: str) -> str:
         (("429", "resource_exhausted", "quota"),
          "Le quota gratuit de l'IA Gemini est atteint. Attendez quelques minutes puis relancez."),
         (("api key", "api_key", "permission_denied", "401"),
-         "La clé Gemini est absente ou invalide. Vérifiez le fichier .env (GEMINI_API_KEY)."),
+         "La clé Gemini est absente ou invalide. Contactez l'administrateur de l'application."),
         (("executable doesn't exist", "playwright install", "patchright install"),
          "Le navigateur de collecte n'est pas installé. Lancez : py -m patchright install chromium"),
         (("modulenotfounderror",),
