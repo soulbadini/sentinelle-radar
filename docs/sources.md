@@ -124,12 +124,13 @@ les articles Wikipédia donnent leur introduction et leurs pages vues.
 ## Documents PDF (`sources/documents.py`)
 
 Rapports annuels, études de marché, catalogues : un navigateur ne lit pas le texte d'un PDF (il le télécharge),
-et le crawler ignore les liens `.pdf`. Ils sont donc lus ici, sans navigateur, avec **pypdf**.
+et le crawler n'ouvre pas les liens `.pdf`. Ils sont donc lus ici, sans navigateur, avec **pypdf**.
 
 | Origine | Comment |
 |---|---|
 | PDF de la bibliothèque (type « Document PDF ») | Téléchargé avec `--mes-sources`, par le client poli des sources. |
 | Fichiers de l'utilisateur | `--documents rapport.pdf etudes/` ; `--documents` seul lit `data/documents/` (non versionné). |
+| PDF trouvés sur les sites visités | Sur demande : `--pdf-site` ou `PDF_SITE` dans `.env` (voir plus bas). |
 
 Chaque PDF devient **une page de l'étude** (moteur `document-pdf`), son texte rangé par page du document
 (`## Page 12`). Il suit le chemin des autres pages : nettoyage, pertinence, stockage, extraction en tableau,
@@ -145,8 +146,30 @@ docker compose exec radar python -m sources.documents data/documents --texte    
 docker compose exec radar python -m radar.main --objectif "…" --mots-cles "…" --documents
 ```
 
-Les PDF **trouvés pendant le crawl** (lien « Rapport annuel (PDF) » sur le site d'un concurrent) sont encore
-ignorés par le crawler : à lui de les transmettre à `sources.documents.collecter(urls=…)` (Youssef).
+### PDF trouvés sur les sites (`radar/crawler/pdf.py`)
+
+Sur un site institutionnel, les chiffres sont souvent dans des rapports PDF. Le crawler peut repérer ceux des pages
+qu'il visite et les transmettre à `sources.documents.collecter(urls=…)`. **Désactivé par défaut.**
+
+| Activer | Comment |
+|---|---|
+| Depuis l'interface | `PDF_SITE=5` dans `.env`, puis relancer l'application |
+| En ligne de commande | `--pdf-site 5` (prioritaire sur `PDF_SITE`) ; `--pdf-site` seul vaut 5 ; `--pdf-site 0` désactive |
+
+| Option | Effet |
+|---|---|
+| `--pdf-site N` ou `tous` | N PDF par site, les plus proches du sujet d'après le texte du lien et celui qui l'entoure ; `tous` : 200 au plus |
+| `--pdf-pages N` ou `toutes` | Pages gardées par PDF (30 par défaut) : celles qui parlent le plus du sujet, où qu'elles soient dans les 500 premières |
+| `--pdf-rag-seul` | PDF pour les questions (RAG) seulement, sans extraction en tableau |
+
+Un long PDF est envoyé à l'IA en plusieurs parties, sans dépasser `--max-pages-ia` appels d'extraction. `robots.txt` et
+`PDF_MAX_MO` sont respectés ; `PDF_MAX_PAGES` ne concerne pas ces PDF. Seuls les PDF du site visité (sous-domaines
+compris) sont lus. Un fichier sans « .pdf » dans son adresse (`/file/249410/`) est lu aussi, mais le RAG le cite alors
+sans numéro de page.
+
+```powershell
+docker compose exec radar python -m radar.main --urls "https://www.oc.gov.ma/fr/publications" --objectif "Comparer les exportations du Maroc par secteur" --mots-cles "exportations,secteur" --max-pages 3 --pdf-site 2
+```
 
 ## Fichiers CSV et Excel de l'utilisateur (`sources/fichiers.py`)
 
