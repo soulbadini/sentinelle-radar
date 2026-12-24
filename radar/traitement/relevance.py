@@ -32,6 +32,7 @@ import math
 import re
 from collections import defaultdict
 from dataclasses import replace
+from itertools import zip_longest
 from typing import Dict, Iterable, List, Optional, Sequence
 
 import requests
@@ -291,18 +292,28 @@ def verifier_ollama(cfg: OllamaConfig) -> bool:
         return False
 
 
-def choisir_pages(pages: Sequence[PageScrapee], score_min: float, maximum: int) -> List[PageScrapee]:
+def choisir_pages(pages: Sequence[PageScrapee], score_min: float, maximum: int,
+                  urls_fournies: bool = False) -> List[PageScrapee]:
     """Pages à envoyer à l'IA : les plus pertinentes, sans page au contenu identique (quota économisé).
 
     Deux pages qui ont les mêmes lignes dans un autre ordre (liste triée par prix croissant, puis décroissant)
     comptent comme identiques.
+
+    Les places sont partagées entre les sites, à tour de rôle : un site très bavard sur les mots-clés
+    (arXiv, presse) ne prend plus toutes les places des pages de prix des autres sites.
+    `urls_fournies` : les adresses de départ données par l'utilisateur (profondeur 0) sont gardées même sous
+    `score_min`. Une page de tarifs peut ne contenir aucun mot-clé (« EV3 à partir de 420 000 DH »).
     """
-    choisies, contenus = [], set()
+    par_site, contenus = {}, set()
     for p in sorted(pages, key=lambda p: p.score_pertinence_objectif, reverse=True):
-        if not p.contenu_markdown or p.bloque or p.score_pertinence_objectif < score_min:
+        if not p.contenu_markdown or p.bloque:
+            continue
+        if p.score_pertinence_objectif < score_min and not (urls_fournies and p.profondeur == 0):
             continue
         contenu = tuple(sorted({" ".join(mots_de(l)) for l in p.contenu_markdown.splitlines()} - {""}))
         if contenu not in contenus:
             contenus.add(contenu)
-            choisies.append(p)
-    return choisies[:maximum]
+            par_site.setdefault(p.domaine, []).append(p)
+    # 1re page de chaque site, puis 2e de chaque site... ; les sites les mieux notés d'abord
+    tours = zip_longest(*par_site.values())
+    return [p for tour in tours for p in tour if p is not None][:maximum]

@@ -492,7 +492,8 @@ def main(argv=None) -> int:
         if client_ia and schema:
             proposees = [p for p in pages_pour_extraction(pages, args.ia_sur_api)
                          if not (args.pdf_rag_seul and p.moteur == MOTEUR_PDF)]
-            candidates = appels_extraction(choisir_pages(proposees, args.score_min_ia, args.max_pages_ia),
+            candidates = appels_extraction(choisir_pages(proposees, args.score_min_ia, args.max_pages_ia,
+                                                         urls_fournies=bool(args.urls or args.fichier_urls)),
                                            args.max_pages_ia)
             etape(f"4/5 Extraction par l'IA sur {len(candidates)} page(s) pertinente(s)")
             deja_vues = set()       # le même élément peut apparaître sur plusieurs pages
