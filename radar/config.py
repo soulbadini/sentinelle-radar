@@ -110,6 +110,7 @@ class ScraperConfig:
     suivre_tous_liens: bool = False      # True = suit aussi les liens non pertinents
     score_lien_min: float = 1.0          # score mini d'un lien pour être suivi
     simuler_humain: bool = True          # mouvements souris + scroll progressif
+    max_pdf_par_site: int = 0            # PDF à lire par site : 0 = aucun, -1 = tous (radar/crawler/pdf.py)
 
 
 @dataclass
