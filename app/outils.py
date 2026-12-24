@@ -647,7 +647,7 @@ def commande_collecte(etat, nom: str, p: dict, urls: list[str], bibliotheque: Pa
     """
     cmd = ["--sujet", nom, "--objectif", p["objectif"],
            "--mots-cles", ",".join(p["mots"]), "--profondeur", str(etat["f_prof"]),
-           "--max-pages", str(etat["f_pages"]), "--max-pages-ia", "15", "--ia", etat["f_ia"],
+           "--max-pages", str(etat["f_pages"]), "--max-pages-ia", str(max(15, 2 * len(urls))), "--ia", etat["f_ia"],
            "--db", str(DB), "--rapport", "--export-csv"]
     if urls:
         cmd += ["--urls", ",".join(urls)]

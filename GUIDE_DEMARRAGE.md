@@ -12,7 +12,7 @@ Les commandes sont données pour Windows (PowerShell). Sous macOS ou Linux, elle
 | Git | Récupérer le code | https://git-scm.com |
 | Docker Desktop (recommandé) | Lancer l'application sans rien installer d'autre | https://www.docker.com/products/docker-desktop |
 | ou Python 3.11 ou plus récent | Lancer l'application sans Docker | https://www.python.org |
-| Un compte GitHub | Accès au dépôt privé : **accepter l'invitation** reçue par e-mail | https://github.com |
+| Un compte GitHub (membres du groupe) | Proposer des modifications ; inutile pour installer, le dépôt est public | https://github.com |
 | Une clé Gemini personnelle | L'IA qui choisit les colonnes et remplit le tableau | https://aistudio.google.com/apikey |
 
 Docker Desktop doit être **démarré** (icône de la baleine active) avant de lancer les commandes Docker.
@@ -22,6 +22,7 @@ Docker Desktop doit être **démarré** (icône de la baleine active) avant de l
 ## 2. Récupérer le code
 
 ```powershell
+New-Item -ItemType Directory -Force C:\Projets
 cd C:\Projets
 git clone https://github.com/soulbadini/sentinelle-radar.git
 cd sentinelle-radar
@@ -156,13 +157,14 @@ Sans Docker : `pip install -r requirements.txt` après le `git pull`, au cas où
 | `Could not set lock on file … scraping.duckdb` | La base est ouverte par une autre collecte : arrêter l'application (Ctrl + C) et la relancer |
 | Aucune ligne extraite, mais des pages explorées | Sans IA, mettre les mots-clés **dans la langue du site** (sinon le score de pertinence reste à 0 et aucune page n'est envoyée à l'IA) ; vérifier la clé dans `.env` ; essayer une URL plus précise (page de catégorie ou d'article) |
 | Erreur 503 ou 429 de Gemini | Modèle surchargé ou quota gratuit atteint : l'application essaie un autre modèle ; sinon attendre quelques minutes |
+| Import de `greenlet` : « Nom de fichier ou extension trop long » | Le chemin du projet est trop long : le placer dans un dossier court, par exemple `C:\Projets` |
 | `ModuleNotFoundError: No module named 'radar'` | Lancer la commande depuis la racine du dépôt, pas depuis un sous-dossier |
 
 ---
 
 ## 9. Travailler sur sa partie
 
-Le tableau de répartition est dans le `README.md` (section « Arborescence et répartition »).
+Le tableau de répartition est dans le `README.md` (section « Organisation du dépôt et équipe »).
 
 ```powershell
 git checkout main
