@@ -276,7 +276,7 @@ DEFAUTS_FORM = {"f_nom": "", "f_objectif": "", "f_mots": [], "f_urls": "", "f_ta
                 "f_alerte_acteur": True, "f_pages": 10, "f_prof": 1, "f_presse": True,
                 "f_articles": 6, "f_ia": "auto", "f_visible": False, "f_robots": True,
                 "f_youtube": True, "f_wikipedia": True, "f_finance": False, "f_finance_noms": "",
-                "f_mes_sources": [], "f_uniquement": False}
+                "f_mes_sources": [], "f_uniquement": False, "f_documents": []}
 BIBLIOTHEQUE = Path(__file__).resolve().parent.parent / "data" / "sources_utilisateur.json"
 TOUTES = "Toutes mes sources"
 st.session_state.setdefault("page", "etudes")
@@ -286,6 +286,7 @@ st.session_state.setdefault("prepa", None)        # préparation de la vérifica
 st.session_state.setdefault("collecte", None)     # collecte en cours lancée depuis l'interface
 st.session_state.setdefault("demandes", {})       # historique des demandes, par collecte (session_id)
 st.session_state.setdefault("onglet_sources", None)
+st.session_state.setdefault("joints_v", 0)        # change la clé du champ « Joindre des fichiers » pour le vider
 for k, v in DEFAUTS_FORM.items():
     if k not in st.session_state:
         st.session_state[k] = v
@@ -425,6 +426,11 @@ ALERTES = alertes_globales(ETUDES) if not ETUDES.empty else []
 MENU = [("etudes", "Études"), ("analyses", "Analyses"), ("rapports", "Rapports"), ("sources", "Sources"),
         ("parametres", "Paramètres")]
 PAGES_FIL = {"nouvelle", "verification", "collecte", "etude"}
+
+
+def retirer_joints() -> None:
+    st.session_state.f_documents = []
+    st.session_state.joints_v += 1
 
 
 def ouvrir_nouvelle(**prefill) -> None:
@@ -768,6 +774,28 @@ def page_nouvelle() -> None:
                           "vous suivez régulièrement).")
                 b.button("Ajouter mes sources", icon=":material/library_add:", key="aller_biblio", width="stretch",
                          on_click=aller, args=("sources",), kwargs={"onglet_sources": "mes"})
+
+        with st.container(key="card_fichiers"):
+            md(f'<div class="sr-h2">Joindre des fichiers <span style="font-weight:400;color:{DOUX}">· facultatif</span>'
+               '</div><div class="sr-cap">PDF (rapports, études) lus comme des pages ; CSV et Excel importés comme '
+               'tableaux de l\'étude, à interroger ensuite dans « Que voulez-vous savoir ou voir ? ».</div>')
+            envoyes = st.file_uploader("Joindre des fichiers", type=list(o.EXTENSIONS_JOINTES),
+                                       accept_multiple_files=True, key=f"f_televerses_{st.session_state.joints_v}",
+                                       label_visibility="collapsed")
+            if envoyes:  # sinon on garde les fichiers déjà joints (le champ se vide quand on change d'écran)
+                joints = []
+                for f in envoyes:
+                    try:
+                        joints.append(str(o.enregistrer_joint(f.name, f.getvalue(), f.file_id)))
+                    except (ValueError, OSError) as exc:
+                        st.warning(str(exc), icon=":material/warning:")
+                st.session_state.f_documents = joints
+            if st.session_state.f_documents:
+                a, b = st.columns([3, 1.3], vertical_alignment="center")
+                a.caption(f"{len(st.session_state.f_documents)} fichier(s) joint(s) : "
+                          + ", ".join(o.nom_joint(c) for c in st.session_state.f_documents))
+                b.button("Retirer les fichiers", icon=":material/delete:", key="retirer_joints", width="stretch",
+                         on_click=retirer_joints)
 
         with st.expander("**Options avancées** — nombre de pages, presse, IA"):
             a, b, c = st.columns(3)
