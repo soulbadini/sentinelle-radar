@@ -213,3 +213,19 @@ résultats et le dossier de faits sur la base de test.
 `tests/test_tableaux.py` : vérification des plans (corrections et rejets expliqués), requêtes paramétrées (une
 valeur de filtre ne peut pas injecter de SQL), tableau de bord complet sur une base DuckDB de test (barres,
 camembert, courbe, chiffre, séries, nuage, tableau, résultat vide), page HTML et enregistrement des séries.
+
+## Tables pour Superset (`tableaux/superset.py`)
+
+Superset lit PostgreSQL, les études sont dans DuckDB : à la fin de chaque collecte (et à la demande avec
+`docker compose exec radar python -m tableaux.superset`), les jeux de données de **toutes** les études sont recopiés
+dans des tables `sr_…`, recréées dans une seule transaction :
+
+| Table | Contenu |
+|---|---|
+| `sr_etudes` | une ligne par étude : nom (`etude`), objectif, dates, nombre de pages, de lignes et de tableaux importés |
+| `sr_pages`, `sr_sentiment`, `sr_concurrents`, `sr_mots_cles`, `sr_series` | les jeux fixes du catalogue, avec `session_id` et `etude` |
+| `sr_valeurs` | tableau extrait par l'IA et tableaux importés, en format long : `jeu`, `ligne`, `domaine`, `colonne`, `type`, `valeur_texte`, `valeur_nombre`, `valeur_date` |
+
+Dans Superset, la colonne `etude` sert de filtre de tableau de bord commun à toutes les tables ; pour un graphique
+sur le tableau extrait : filtre `colonne = prix`, moyenne de `valeur_nombre` par `domaine`. Les tables de Doua
+(`sessions`, `crawl_pages`) ne sont pas modifiées.

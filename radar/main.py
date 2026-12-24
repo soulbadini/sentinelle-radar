@@ -367,6 +367,20 @@ def nettoyer_toutes(pages) -> None:
             nettoyer_pages([p])
 
 
+def synchroniser_superset(db, log) -> None:
+    """Tables d'indicateurs pour Superset (tableaux/superset.py), mises à jour à la fin de chaque collecte.
+    Sans PostgreSQL (PG_DSN absent), rien ; un échec ne change rien à la collecte."""
+    if not os.environ.get("PG_DSN"):
+        return
+    try:
+        from tableaux.base import SourceDuckDB
+        from tableaux.superset import synchroniser
+        comptes = synchroniser(SourceDuckDB(connexion=db.con))
+        log.info("Superset : tables à jour (%s)", ", ".join(f"{t} {n}" for t, n in comptes.items()))
+    except Exception as exc:
+        log.warning("Tables Superset non mises à jour : %s", exc)
+
+
 def pages_pour_extraction(pages, inclure_api: bool = False) -> list:
     """Pages proposées à l'extraction des lignes du tableau : sans les vidéos YouTube ni les articles Wikipédia
     (sauf --ia-sur-api). Elles servent au sentiment, à la part de voix et aux pages vues, et ne doivent pas
@@ -516,6 +530,7 @@ def main(argv=None) -> int:
 
         etape("Terminé")
         db.cloturer_session(session_id, len(pages))
+        synchroniser_superset(db, log)
 
         # 6) Résumé console
         ok = sum(1 for p in pages if not p.bloque and not p.erreur)
