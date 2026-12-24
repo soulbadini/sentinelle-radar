@@ -2042,7 +2042,7 @@ ARCHITECTURE = [
     ("Stockage", [("DuckDB", "ok"), ("HDFS (pages brutes)", "ok"), ("PostgreSQL", "ok"), ("MongoDB", "ok")]),
     ("IA et analyses", [("Colonnes par l'IA", "ok"), ("Extraction en tableau", "ok"), ("Évolution et alertes", "ok"),
                         ("Questions et synthèses (RAG)", "ok"), ("Tableaux de bord à la demande", "ok"),
-                        ("Superset", "encours")]),
+                        ("Superset", "ok")]),
 ]
 
 
