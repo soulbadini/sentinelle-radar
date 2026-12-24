@@ -745,10 +745,10 @@ def page_nouvelle() -> None:
             md('<div class="sr-h2"><span class="n">3</span>Où chercher ?</div>'
                '<div class="sr-cap">Les sites, la presse et les sources ci-dessous s\'ajoutent à ceux de l\'étape 1.</div>')
             a, b, c = st.columns(3)
-            a.checkbox("Vidéos YouTube", key="f_youtube", help="Vidéos et commentaires. Il faut YOUTUBE_API_KEY dans .env.")
+            a.checkbox("Vidéos YouTube", key="f_youtube", help="Vidéos et commentaires. Nécessite une clé YouTube (voir Paramètres).")
             b.checkbox("Articles Wikipédia", key="f_wikipedia", help="Introduction et pages vues des articles.")
             c.checkbox("Données boursières des concurrents", key="f_finance",
-                       help="Cours de bourse par Alpha Vantage. Il faut ALPHAVANTAGE_API_KEY dans .env.")
+                       help="Cours de bourse par Alpha Vantage. Nécessite une clé Alpha Vantage (voir Paramètres).")
             if st.session_state.f_finance:
                 st.text_input("Entreprises cotées (facultatif)", key="f_finance_noms",
                               placeholder="ex : Tesla, Jumia — vide : l'IA propose les concurrents cotés")
@@ -1326,7 +1326,7 @@ def traiter_demande(texte: str, sid: int) -> dict:
         type_ = classer_sans_ia(texte)
         entree["type"] = type_
         if type_ != "tableau" and type_ != "etude":
-            entree.update(type="erreur", message="Aucune IA disponible : vérifiez GEMINI_API_KEY dans le fichier .env. "
+            entree.update(type="erreur", message="Aucune IA disponible : aucune clé Gemini n'est configurée. "
                                                  "Sans IA, seuls les tableaux de bord par défaut sont possibles.")
             return entree
     else:
@@ -1363,7 +1363,7 @@ def message_demande(exc: Exception) -> str:
     if "429" in t or "quota" in t or "resource_exhausted" in t:
         return "Le quota gratuit de Gemini est atteint. Réessayez dans quelques minutes."
     if "api key" in t or "api_key" in t or "401" in t or "403" in t:
-        return "La clé Gemini est refusée. Vérifiez GEMINI_API_KEY dans le fichier .env (Paramètres)."
+        return "La clé Gemini est refusée. Contactez l'administrateur de l'application."
     if "timeout" in t or "timed out" in t:
         return "L'IA a mis trop de temps à répondre. Réessayez, ou reformulez la demande plus simplement."
     return f"La demande n'a pas pu être traitée : {exc}"
@@ -2055,16 +2055,12 @@ def page_parametres() -> None:
             md(badge(f"Gemini configuré · modèle {os.environ.get('GEMINI_MODEL', 'flash')}", "ok"))
         else:
             md(badge("Aucune clé Gemini", "erreur"))
-        st.caption("Pour changer de clé : ouvrez le fichier .env à la racine du dépôt, remplacez la valeur de "
-                   "GEMINI_API_KEY, enregistrez, puis redémarrez l'application. La clé n'est jamais affichée ici.")
-        st.link_button("Créer une clé sur Google AI Studio", "https://aistudio.google.com/apikey",
-                       icon=":material/key:")
+        st.caption("La clé est configurée par l'administrateur de l'application. Elle n'est jamais affichée ici.")
         md('<div style="margin-top:14px"><b>Sources par API</b></div>')
         for var, nom in (("YOUTUBE_API_KEY", "YouTube"), ("ALPHAVANTAGE_API_KEY", "Données boursières (Alpha Vantage)")):
             ok = bool(os.environ.get(var, "").strip())
             md(f'<div style="margin:6px 0">{badge(f"{nom} : " + ("clé configurée" if ok else "pas de clé, source ignorée"), "ok" if ok else "gris")}</div>')
-        st.caption("Clés facultatives, chacune dans le fichier .env (YOUTUBE_API_KEY, ALPHAVANTAGE_API_KEY). "
-                   "Voir docs/sources.md.")
+        st.caption("Sources facultatives : sans clé, elles sont simplement ignorées.")
     with d.container(key="card_defauts"):
         md('<div class="sr-h2" style="margin-bottom:10px">Collecte par défaut</div>')
         reg = o.lire_registre()
